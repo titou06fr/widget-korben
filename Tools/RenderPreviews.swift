@@ -6,11 +6,18 @@ import AppKit
 struct RenderPreviews {
     @MainActor static func main() async {
         let v = (try? await KorbenAPI.fetchVeille()) ?? .sample
-        let entry = VeilleEntry(date: Date(), veille: v, error: false)
+        let thumbs = await KorbenAPI.thumbnails(for: Array(v.articles.prefix(5)), maxPixel: 360)
+        let thumbs10 = await KorbenAPI.thumbnails(for: Array(v.articles.prefix(10)), maxPixel: 360)
+        let saved: Set<String> = Set(v.articles.dropFirst(1).prefix(1).map(\.id))   // un marque-page pour l'aperçu
+        let entry = VeilleEntry(date: Date(), veille: v, error: false, thumbnails: thumbs.merging(thumbs10) { a, _ in a },
+                                smallIndex: 1, saved: saved,
+                                read: Set(v.articles.dropFirst(2).prefix(1).map(\.id)),   // un article lu pour l'aperçu
+                                keywords: ["Linux", "IA"])
         let sizes: [(String, CGSize, AnyView)] = [
             ("small", CGSize(width: 164, height: 164), AnyView(SmallView(entry: entry))),
             ("medium", CGSize(width: 344, height: 164), AnyView(MediumView(entry: entry))),
             ("large", CGSize(width: 344, height: 344), AnyView(LargeView(entry: entry))),
+            ("xlarge", CGSize(width: 714, height: 344), AnyView(ExtraLargeView(entry: entry))),
             ("large-estompe", CGSize(width: 344, height: 344), AnyView(LargeView(entry: entry, forceMonochrome: true).grayscale(1))),
             ("small-estompe", CGSize(width: 164, height: 164), AnyView(SmallView(entry: entry, forceMonochrome: true).grayscale(1))),
         ]
@@ -20,8 +27,12 @@ struct RenderPreviews {
                 .padding(16)
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .background {
-                    LinearGradient(colors: [KorbenStyle.card, KorbenStyle.page], startPoint: .top, endPoint: .bottom)
-                        .opacity(KorbenStyle.widgetOpacity)
+                    if name == "small" {
+                        SmallBackground(entry: entry)
+                    } else {
+                        LinearGradient(colors: [KorbenStyle.card, KorbenStyle.page], startPoint: .top, endPoint: .bottom)
+                            .opacity(KorbenStyle.widgetOpacity)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .environment(\.colorScheme, .dark)

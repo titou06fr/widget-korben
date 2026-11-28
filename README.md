@@ -14,9 +14,17 @@ flux RSS complet (`https://korben.info/feedfull`), avec l'auteur de chaque artic
 (Korben ou Vincent Lautier). Le design reprend celui du site :
 fond bleu nuit, cartes ardoise, orange Korben, petits titres en capitales.
 
-- **Petit** : l'article à la une.
-- **Moyen** : les 3 derniers articles.
-- **Grand** : les 5 derniers articles.
+- **Petit** : un article sur fond de son image ; les flèches **‹ ›** font défiler les 10 derniers.
+- **Moyen** : les 3 derniers articles, avec leur vignette.
+- **Grand** : les 5 derniers articles, avec leur vignette.
+- **Très grand** (grands écrans) : les 10 derniers articles, sur deux colonnes.
+
+Chaque article porte une étiquette colorée de sa rubrique (IA, Cybersécurité…), et une pastille
+orange **NOUVEAU** s'il est paru depuis moins de 2 heures. Le marque-page à droite le met
+dans la liste **À lire plus tard** de l'app. Le bouton **↻**, en haut à droite, recharge le flux
+sans ouvrir l'app.
+Les images viennent du flux (`<media:content>`) ; le widget les télécharge et les réduit
+lui-même, uniquement pour les articles affichés.
 
 Le flux complet contient les articles et les brèves ; le flux `/feed` ne contient que les articles.
 Le logo vient de `Resources/korben-logo.svg` ; `Tools/MakeAssets.swift` en tire
@@ -29,7 +37,7 @@ Quand une fenêtre passe devant, macOS estompe les widgets du bureau ; le logo g
 Chaque titre ouvre l'article. macOS envoie les clics du widget à l'app hôte : celle-ci
 les renvoie aussitôt au navigateur et se referme si elle n'était lancée que pour ça.
 Quand macOS estompe les widgets du bureau, le logo passe en version monochrome de même forme
-(`korben-logo-mono.png`) pour rester lisible. Le widget se met à jour toutes les 30 minutes (toutes les 15 minutes après une erreur réseau).
+(`korben-logo-mono.png`) pour rester lisible. Le widget se met à jour toutes les 30 minutes par défaut (réglable ; 15 minutes après une erreur réseau).
 L'app « Korben Veille » affiche la même veille avec les résumés et un bouton Rafraîchir.
 
 ## Trier et filtrer dans l'app
@@ -42,7 +50,39 @@ L'app affiche tout le flux (une soixantaine d'articles). Trois menus au-dessus d
 - **Tri** : les plus récents ou les plus anciens d'abord.
 
 Le nombre d'articles affichés apparaît à droite, avec un bouton **Effacer** pour retirer les filtres.
-Les choix sont gardés d'une ouverture à l'autre. Chaque carte montre aussi ses rubriques en étiquettes.
+Les choix sont gardés d'une ouverture à l'autre. Chaque carte montre aussi son image et ses
+rubriques en étiquettes colorées.
+
+Le champ **Rechercher** cherche dans les titres et les résumés (sans tenir compte des majuscules
+ni des accents) ; il se combine avec les menus.
+
+## Articles lus
+
+Un article ouvert, depuis l'app ou depuis le widget, passe en gris aux deux endroits.
+Clic droit sur une carte › **Marquer comme non lu** pour le remettre en avant.
+
+## Mots-clés surveillés
+
+Bouton **Mots-clés** de l'app : ajoutez « Raspberry », « Linux », « IA »… Les articles qui en
+parlent (mot entier, dans le titre ou le résumé : « IA » ne trouve pas « social ») sont mis
+en avant par une étiquette orange ★ et un liseré dans l'app, un titre orangé dans le widget.
+L'onglet **★ Mots-clés** les regroupe.
+
+L'option **Me prévenir par une notification** envoie une notification pour chaque nouvel article
+concerné ; un clic dessus ouvre l'article. Le widget ne peut pas envoyer de notification :
+c'est l'app qui vérifie le flux toutes les 15 minutes, tant qu'elle est ouverte (sa fenêtre
+peut être fermée).
+
+## À lire plus tard
+
+Le marque-page d'une carte (dans l'app) ou d'un article (dans le widget) le met de côté.
+L'onglet **À lire plus tard** de l'app les regroupe, même quand ils ont quitté le flux.
+Un second clic sur le marque-page retire l'article de la liste.
+
+L'app et le widget sont isolés chacun dans leur bac à sable. Pour partager cette liste, `build.sh`
+leur donne accès à un même dossier, `~/Library/Application Support/Korben Veille/`
+(exception de bac à sable, possible hors App Store). Il contient aussi le dernier flux reçu et les
+vignettes réduites : les flèches et les marque-pages du widget ne retéléchargent rien.
 
 Les rubriques viennent des balises `<category>` du flux RSS. Le flux mélange les rubriques du
 site (`cybersecurite/malwares-menaces`) et des mots-clés libres (« GTA 6 ») : seules les rubriques
@@ -54,6 +94,7 @@ Clic droit sur le widget › **Modifier « Veille Korben »** :
 
 - **Rubrique** : toutes, ou l'une des 17 rubriques (IA, Cybersécurité, Linux & open source…).
 - **Auteur** : tous, Korben ou Vincent Lautier.
+- **Actualisation** : toutes les 15 minutes, 30 minutes ou toutes les heures.
 
 Le filtre actif remplace le titre de l'en-tête (« IA », « IA · Korben »…). Le flux ne couvre que
 les deux derniers jours environ : si aucun article ne correspond, le widget l'indique.
@@ -108,10 +149,11 @@ sont distribuées par l'App Store ou notarisées (compte développeur payant).
 
 ## Fichiers
 
-- `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques), modèle, couleurs et logo.
-- `Sources/Widget/KorbenWidget.swift` : widget (3 tailles).
-- `Sources/Widget/VeilleConfiguration.swift` : réglages du widget (rubrique, auteur).
-- `Sources/App/KorbenVeilleApp.swift` : app hôte (liste complète, menus Rubrique, Auteur et Tri).
+- `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques, image), vignettes, couleurs et logo.
+- `Sources/Shared/SharedStore.swift` : dossier commun à l'app et au widget (À lire plus tard, articles lus, mots-clés, cache).
+- `Sources/Widget/KorbenWidget.swift` : widget (4 tailles).
+- `Sources/Widget/VeilleConfiguration.swift` : réglages du widget et actions de ses boutons (↻, ‹ ›, marque-page).
+- `Sources/App/KorbenVeilleApp.swift` : app hôte (liste, recherche, menus, À lire plus tard, mots-clés et notifications).
 - `Resources/AppIcon.icon` : icône au format Icon Composer, générée par `Tools/MakeAssets.swift`.
 - `Resources/Assets.xcassets` : la même icône en catalogue classique (tirée de `AppIcon.icns`).
 - `Tools/RenderPreviews.swift` : génère les aperçus PNG dans `Apercus/`.

@@ -126,13 +126,16 @@ cat > "$APPEX/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-# Bac à sable + accès réseau sortant (obligatoire pour un widget).
+# Bac à sable + accès réseau sortant (obligatoire pour un widget),
+# + dossier commun à l'app et au widget (marque-pages, cache) : voir Sources/Shared/SharedStore.swift.
 cat > "$BUILD/entitlements.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>com.apple.security.app-sandbox</key><true/>
   <key>com.apple.security.network.client</key><true/>
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+  <array><string>/Library/Application Support/Korben Veille/</string></array>
 </dict></plist>
 EOF
 

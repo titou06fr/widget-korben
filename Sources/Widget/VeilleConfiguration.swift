@@ -72,6 +72,25 @@ enum AuteurFiltre: String, AppEnum {
     }
 }
 
+enum FrequenceFiltre: String, AppEnum {
+    case quinze, trente, soixante
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Actualisation"
+    static let caseDisplayRepresentations: [FrequenceFiltre: DisplayRepresentation] = [
+        .quinze: "Toutes les 15 minutes",
+        .trente: "Toutes les 30 minutes",
+        .soixante: "Toutes les heures",
+    ]
+
+    var minutes: Int {
+        switch self {
+        case .quinze: 15
+        case .trente: 30
+        case .soixante: 60
+        }
+    }
+}
+
 struct VeilleConfiguration: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Filtrer la veille"
     static let description = IntentDescription("Choisissez la rubrique et l'auteur des articles affichés.")
@@ -81,6 +100,9 @@ struct VeilleConfiguration: WidgetConfigurationIntent {
 
     @Parameter(title: "Auteur", default: .tous)
     var auteur: AuteurFiltre
+
+    @Parameter(title: "Actualisation", default: .trente)
+    var frequence: FrequenceFiltre
 
     init() {}
 
@@ -100,5 +122,72 @@ struct VeilleConfiguration: WidgetConfigurationIntent {
         case let (nil, a?): a
         case let (s?, a?): "\(s) · \(a)"
         }
+    }
+}
+
+/// Bouton ↻ du widget : recharge le flux sans ouvrir l'app.
+struct RafraichirVeille: AppIntent {
+    static let title: LocalizedStringResource = "Rafraîchir la veille"
+    static let description = IntentDescription("Recharge les derniers articles de Korben.info.")
+    static let isDiscoverable = false
+
+    init() {}
+
+    func perform() async throws -> some IntentResult {
+        // WidgetKit recharge le widget après le bouton : on lui demande d'ignorer le cache.
+        WidgetState.forceRefresh = true
+        WidgetState.smallIndex = 0
+        return .result()
+    }
+}
+
+/// Flèches ‹ › du petit widget.
+struct ChangerArticle: AppIntent {
+    static let title: LocalizedStringResource = "Article précédent ou suivant"
+    static let isDiscoverable = false
+
+    @Parameter(title: "Pas")
+    var pas: Int
+
+    init() {}
+    init(pas: Int) { self.pas = pas }
+
+    func perform() async throws -> some IntentResult {
+        WidgetState.smallIndex += pas
+        return .result()
+    }
+}
+
+/// Marque-page « Lire plus tard » (la liste est partagée avec l'app).
+struct BasculerLirePlusTard: AppIntent {
+    static let title: LocalizedStringResource = "Lire plus tard"
+    static let isDiscoverable = false
+
+    @Parameter(title: "Article")
+    var article: String
+
+    init() {}
+    init(article: String) { self.article = article }
+
+    func perform() async throws -> some IntentResult {
+        SharedStore.toggleSaved(id: article)
+        return .result()
+    }
+}
+
+/// État propre au widget (boutons ↻ et ‹ ›), gardé par l'extension.
+enum WidgetState {
+    private static let defaults = UserDefaults.standard
+
+    /// Article affiché par le petit widget (rang dans la liste filtrée, modulo sa longueur).
+    static var smallIndex: Int {
+        get { defaults.integer(forKey: "smallIndex") }
+        set { defaults.set(newValue, forKey: "smallIndex") }
+    }
+
+    /// Demandé par ↻ : le prochain rechargement retélécharge le flux au lieu du cache.
+    static var forceRefresh: Bool {
+        get { defaults.bool(forKey: "forceRefresh") }
+        set { defaults.set(newValue, forKey: "forceRefresh") }
     }
 }

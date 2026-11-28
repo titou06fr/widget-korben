@@ -1,8 +1,14 @@
 import SwiftUI
+import UserNotifications
 import WidgetKit
+
+/// Vues de la liste : toute la veille, les articles des mots-clés surveillés, ou « À lire plus tard ».
+enum Vue: Hashable { case tout, motsCles, plusTard }
 
 @MainActor
 final class VeilleModel: ObservableObject {
+    static let shared = VeilleModel()
+
     @Published var veille: Veille?
     @Published var loading = false
     @Published var failed = false
@@ -19,20 +25,110 @@ final class VeilleModel: ObservableObject {
         didSet { UserDefaults.standard.set(oldestFirst, forKey: "oldestFirst") }
     }
 
+    /// « À lire plus tard » : liste partagée avec le widget (SharedStore).
+    @Published var saved: [VeilleItem] = SharedStore.saved()
+    @Published var vue: Vue = .tout
+    /// Recherche dans les titres et résumés.
+    @Published var search = ""
+
+    /// Articles déjà ouverts (dans l'app ou depuis le widget), affichés en gris.
+    @Published var readIDs: Set<String> = SharedStore.readIDs()
+
+    /// Mots-clés surveillés (partagés avec le widget, qui met aussi ces articles en avant).
+    @Published var keywords: [String] = SharedStore.keywords()
+    @Published var notifyKeywords: Bool = UserDefaults.standard.bool(forKey: "notifyKeywords") {
+        didSet {
+            UserDefaults.standard.set(notifyKeywords, forKey: "notifyKeywords")
+            if notifyKeywords { Task { await Notifier.shared.requestAuthorization() } }
+        }
+    }
+
+    private init() {
+        // Tant que l'app tourne (même fenêtre fermée), le flux est relu toutes les 15 minutes,
+        // pour les notifications des mots-clés.
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(15 * 60))
+                await self?.load()
+            }
+        }
+    }
+
+    // MARK: Lus
+
+    func open(_ item: VeilleItem) {
+        setRead(item, true)
+        NSWorkspace.shared.open(item.link)
+    }
+
+    func setRead(_ item: VeilleItem, _ read: Bool) {
+        SharedStore.setRead(item.id, read)
+        readIDs = SharedStore.readIDs()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: Mots-clés
+
+    func addKeyword(_ word: String) {
+        let w = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !w.isEmpty, !keywords.contains(where: { $0.caseInsensitiveCompare(w) == .orderedSame }) else { return }
+        keywords.append(w)
+        SharedStore.setKeywords(keywords)
+        // Les articles déjà présents sont mis en avant, mais ne déclenchent pas de notification.
+        Notifier.shared.markNotified((veille?.articles ?? []).filter { $0.matchedKeyword(in: [w]) != nil })
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func removeKeyword(_ word: String) {
+        keywords.removeAll { $0 == word }
+        SharedStore.setKeywords(keywords)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func keyword(for item: VeilleItem) -> String? { item.matchedKeyword(in: keywords) }
+
+    /// Relit ce que le widget a pu changer (marque-pages, articles lus).
+    func reloadShared() {
+        let s = SharedStore.saved()
+        if s != saved { saved = s }
+        let r = SharedStore.readIDs()
+        if r != readIDs { readIDs = r }
+    }
+
+    var savedIDs: Set<String> { Set(saved.map(\.id)) }
+
+    func toggleSaved(_ item: VeilleItem) {
+        SharedStore.toggleSaved(item)
+        saved = SharedStore.saved()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Articles de la vue choisie.
+    private var base: [VeilleItem] {
+        switch vue {
+        case .tout: veille?.articles ?? []
+        case .motsCles: (veille?.articles ?? []).filter { keyword(for: $0) != nil }
+        case .plusTard: saved
+        }
+    }
+
+    var keywordCount: Int { (veille?.articles ?? []).filter { keyword(for: $0) != nil }.count }
+
     var sections: [String] {
-        let all = (veille?.articles ?? []).flatMap(\.categories)
+        let all = base.flatMap(\.categories)
         return Set(all).sorted { $0.localizedCompare($1) == .orderedAscending }
     }
 
     var authors: [String] {
-        let counts = Dictionary(grouping: veille?.articles ?? [], by: \.authorName).mapValues(\.count)
+        let counts = Dictionary(grouping: base, by: \.authorName).mapValues(\.count)
         return counts.keys.sorted { counts[$0]! != counts[$1]! ? counts[$0]! > counts[$1]! : $0 < $1 }
     }
 
     var filtered: [VeilleItem] {
-        let items = (veille?.articles ?? []).filter {
+        let items = base.filter {
             (section == Self.all || $0.categories.contains(section)) &&
-            (author == Self.all || $0.authorName == author)
+            (author == Self.all || $0.authorName == author) &&
+            $0.matches(search: search)
         }
         return items.sorted {
             let a = $0.date ?? .distantPast, b = $1.date ?? .distantPast
@@ -40,15 +136,20 @@ final class VeilleModel: ObservableObject {
         }
     }
 
-    var isFiltering: Bool { section != Self.all || author != Self.all }
+    var isFiltering: Bool { section != Self.all || author != Self.all || !search.isEmpty }
 
-    func resetFilters() { section = Self.all; author = Self.all }
+    func resetFilters() { section = Self.all; author = Self.all; search = "" }
 
     func load() async {
         loading = true; failed = false
         do {
-            veille = try await KorbenAPI.fetchVeille()
+            // Passe par le cache partagé : le widget profite aussi du flux téléchargé ici.
+            let v = try await SharedStore.veille(maxAge: 0, force: true)
+            veille = v
             WidgetCenter.shared.reloadAllTimelines()
+            if notifyKeywords && !keywords.isEmpty {
+                await Notifier.shared.notify(v.articles.compactMap { a in keyword(for: a).map { (a, $0) } })
+            }
         } catch {
             failed = true
         }
@@ -59,13 +160,22 @@ final class VeilleModel: ObservableObject {
 /// Sur macOS, un clic sur un lien du widget est envoyé à l'app hôte, pas au navigateur.
 /// On le renvoie aussitôt au navigateur par défaut, et si l'app vient d'être lancée
 /// uniquement pour ce clic, elle se referme sans laisser de fenêtre.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchDate = Date()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = Notifier.shared
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "https" || url.scheme == "http" {
             NSWorkspace.shared.open(url)
+            // Article ouvert depuis le widget : il passe en « lu ».
+            SharedStore.setRead(url.absoluteString, true)
         }
+        WidgetCenter.shared.reloadAllTimelines()
+        VeilleModel.shared.reloadShared()
         if Date().timeIntervalSince(launchDate) < 3 {
             application.terminate(nil)
         }
@@ -75,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct KorbenVeilleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    let model = VeilleModel()
+    let model = VeilleModel.shared
     var body: some Scene {
         WindowGroup("Veille Korben") {
             ContentView(model: model)
@@ -92,6 +202,7 @@ struct ContentView: View {
     private var veille: Veille? { model.veille }
     private var loading: Bool { model.loading }
     private var failed: Bool { model.failed }
+    @State private var showKeywords = false
 
     var body: some View {
         ScrollView {
@@ -99,6 +210,10 @@ struct ContentView: View {
                 HStack {
                     KorbenBadge(size: 22)
                     Spacer()
+                    Button { showKeywords.toggle() } label: {
+                        Label("Mots-clés", systemImage: model.keywords.isEmpty ? "star" : "star.fill")
+                    }
+                    .popover(isPresented: $showKeywords, arrowEdge: .bottom) { KeywordsPanel(model: model) }
                     Button {
                         Task { await load() }
                     } label: {
@@ -110,14 +225,37 @@ struct ContentView: View {
                 }
                 SectionLabel(text: "L'actu tech & geek de Korben")
 
-                if veille != nil { filterBar }
+                if veille != nil {
+                    HStack(spacing: 12) {
+                        Picker("Vue", selection: $model.vue) {
+                            Text("Toute la veille").tag(Vue.tout)
+                            if !model.keywords.isEmpty {
+                                Text("★ Mots-clés (\(model.keywordCount))").tag(Vue.motsCles)
+                            }
+                            Text("À lire plus tard (\(model.saved.count))").tag(Vue.plusTard)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        searchField
+                    }
+                    filterBar
+                }
 
                 if failed && veille == nil {
                     Text("Impossible de joindre korben.info.").foregroundStyle(KorbenStyle.orange)
                 }
                 if veille != nil {
                     let items = model.filtered
-                    if items.isEmpty {
+                    if items.isEmpty && model.vue == .plusTard && !model.isFiltering {
+                        VStack(spacing: 6) {
+                            Image(systemName: "bookmark").font(.title2).foregroundStyle(KorbenStyle.orange)
+                            Text("Aucun article de côté.").foregroundStyle(KorbenStyle.title)
+                            Text("Cliquez sur le marque-page d'un article, ici ou dans le widget, pour le retrouver ici.")
+                                .font(.callout).foregroundStyle(KorbenStyle.meta).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 30)
+                    } else if items.isEmpty {
                         VStack(spacing: 8) {
                             Text("Aucun article pour ce filtre.").foregroundStyle(KorbenStyle.meta)
                             Button("Tout afficher") { model.resetFilters() }
@@ -138,6 +276,29 @@ struct ContentView: View {
         .background(KorbenStyle.page)
         .preferredColorScheme(.dark)
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.reloadShared()
+        }
+        .onChange(of: model.keywords.isEmpty) { _, empty in if empty && model.vue == .motsCles { model.vue = .tout } }
+    }
+
+    /// Champ de recherche (titres et résumés).
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(KorbenStyle.meta)
+            TextField("Rechercher dans les titres et les résumés", text: $model.search)
+                .textFieldStyle(.plain)
+            if !model.search.isEmpty {
+                Button { model.search = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(KorbenStyle.meta)
+                }
+                .buttonStyle(.plain)
+                .help("Effacer la recherche")
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(KorbenStyle.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .frame(maxWidth: .infinity)
     }
 
     /// Menus Rubrique, Auteur et Tri, au-dessus de la liste.
@@ -192,31 +353,203 @@ struct ContentView: View {
     }
 
     private func card(_ item: VeilleItem) -> some View {
-        Link(destination: item.link) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.title).font(.headline).foregroundStyle(KorbenStyle.title).multilineTextAlignment(.leading)
-                if !item.summary.isEmpty {
-                    Text(item.summary).font(.subheadline).foregroundStyle(KorbenStyle.meta).lineLimit(3)
-                        .multilineTextAlignment(.leading)
+        let isRead = model.readIDs.contains(item.id)
+        let keyword = model.keyword(for: item)
+        return Button { model.open(item) } label: {
+            HStack(alignment: .top, spacing: 14) {
+                if let url = item.imageURL {
+                    ArticleImage(url: url)
+                        .saturation(isRead ? 0.15 : 1)
+                        .opacity(isRead ? 0.55 : 1)
                 }
-                HStack(spacing: 6) {
-                    Text("\(item.author) · \(KorbenStyle.relative(item.date))")
-                        .font(.caption).foregroundStyle(KorbenStyle.orange)
-                    ForEach(item.categories.prefix(2), id: \.self) { c in
-                        Text(c)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(KorbenStyle.meta)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(KorbenStyle.page, in: Capsule())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title).font(.headline)
+                        .foregroundStyle(isRead ? KorbenStyle.meta : KorbenStyle.title)
+                        .multilineTextAlignment(.leading)
+                    if !item.summary.isEmpty {
+                        Text(item.summary).font(.subheadline)
+                            .foregroundStyle(KorbenStyle.meta.opacity(isRead ? 0.7 : 1))
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                    }
+                    HStack(spacing: 6) {
+                        if let keyword { KeywordTag(text: keyword, size: 10.5) }
+                        Text("\(item.author) · \(KorbenStyle.relative(item.date))")
+                            .font(.caption).foregroundStyle(isRead ? KorbenStyle.meta : KorbenStyle.orange)
+                        ForEach(item.categories.prefix(2), id: \.self) { SectionTag(text: $0, size: 10.5) }
+                        if isRead {
+                            Text("Lu").font(.caption2.weight(.semibold)).foregroundStyle(KorbenStyle.meta)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 22)   // place du marque-page
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(KorbenStyle.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(KorbenStyle.card.opacity(isRead ? 0.6 : 1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                // Mot-clé surveillé : liseré orange.
+                if keyword != nil {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(KorbenStyle.orange.opacity(isRead ? 0.4 : 0.9), lineWidth: 1.5)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(isRead ? "Marquer comme non lu" : "Marquer comme lu") { model.setRead(item, !isRead) }
+            Button(model.savedIDs.contains(item.id) ? "Retirer de « À lire plus tard »" : "Lire plus tard") {
+                model.toggleSaved(item)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            let isSaved = model.savedIDs.contains(item.id)
+            Button { model.toggleSaved(item) } label: {
+                Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isSaved ? KorbenStyle.orange : KorbenStyle.meta)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isSaved ? "Retirer de « À lire plus tard »" : "Lire plus tard")
+            .padding(8)
+        }
     }
 
     private func load() async { await model.load() }
+}
+
+/// Image de l'article dans sa carte, chargée à l'affichage (et gardée en cache).
+struct ArticleImage: View {
+    let url: URL
+    @State private var image: CGImage?
+    var body: some View {
+        ZStack {
+            KorbenStyle.page
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: 160, height: 90)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: url) {
+            let img = await ThumbnailCache.shared.image(url)
+            withAnimation(.easeOut(duration: 0.2)) { image = img }
+        }
+    }
+}
+
+/// Panneau « Mots-clés » : ajout, suppression, notifications.
+struct KeywordsPanel: View {
+    @ObservedObject var model: VeilleModel
+    @State private var newWord = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Mots-clés surveillés").font(.headline)
+            Text("Les articles qui en parlent (titre ou résumé) sont mis en avant, dans l'app et dans le widget.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Raspberry, Linux, IA…", text: $newWord)
+                    .onSubmit(add)
+                Button("Ajouter", action: add).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if model.keywords.isEmpty {
+                Text("Aucun mot-clé pour l'instant.").font(.callout).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(model.keywords, id: \.self) { w in
+                        HStack {
+                            Image(systemName: "star.fill").foregroundStyle(KorbenStyle.orange).font(.caption)
+                            Text(w)
+                            Spacer()
+                            Button { model.removeKeyword(w) } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help("Retirer « \(w) »")
+                        }
+                    }
+                }
+            }
+            Divider()
+            Toggle("Me prévenir par une notification", isOn: $model.notifyKeywords)
+            Text("Tant que l'app est ouverte (sa fenêtre peut être fermée), le flux est vérifié toutes les 15 minutes.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+
+    private func add() {
+        model.addKeyword(newWord)
+        newWord = ""
+    }
+}
+
+/// Notifications des mots-clés surveillés. Un clic sur la notification ouvre l'article.
+final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = Notifier()
+    private let defaults = UserDefaults.standard
+
+    @discardableResult
+    func requestAuthorization() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+
+    /// Articles déjà signalés (pour ne jamais notifier deux fois).
+    private var notified: [String] {
+        get { defaults.stringArray(forKey: "notifiedIDs") ?? [] }
+        set { defaults.set(Array(newValue.suffix(500)), forKey: "notifiedIDs") }
+    }
+
+    func markNotified(_ items: [VeilleItem]) {
+        notified += items.map(\.id).filter { !notified.contains($0) }
+    }
+
+    /// Signale les nouveaux articles qui contiennent un mot-clé (3 notifications au plus, sinon un résumé).
+    func notify(_ matches: [(VeilleItem, String)]) async {
+        let known = Set(notified)
+        let fresh = matches.filter { !known.contains($0.0.id) }
+        guard !fresh.isEmpty else { return }
+        markNotified(fresh.map(\.0))
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        if fresh.count > 3 {
+            let c = UNMutableNotificationContent()
+            c.title = "Veille Korben"
+            c.body = "\(fresh.count) nouveaux articles parlent de vos mots-clés (\(Set(fresh.map(\.1)).sorted().joined(separator: ", ")))."
+            c.sound = .default
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+            return
+        }
+        for (item, keyword) in fresh {
+            let c = UNMutableNotificationContent()
+            c.title = "★ \(keyword)"
+            c.body = item.title
+            c.subtitle = item.authorName
+            c.sound = .default
+            c.userInfo = ["link": item.link.absoluteString, "id": item.id]
+            try? await center.add(UNNotificationRequest(identifier: item.id, content: c, trigger: nil))
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .sound] }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let link = (info["link"] as? String).flatMap(URL.init(string:)) else { return }
+        let id = info["id"] as? String
+        await MainActor.run {
+            if let id { SharedStore.setRead(id, true) }
+            VeilleModel.shared.reloadShared()
+            NSWorkspace.shared.open(link)
+        }
+    }
 }

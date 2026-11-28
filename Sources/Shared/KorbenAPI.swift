@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
 
 // MARK: - Modèle
@@ -13,11 +14,57 @@ struct VeilleItem: Identifiable, Hashable, Codable {
     var author: String   // « Korben ✨ », « Vincent Lautier »…
     /// Rubriques du site (« Cybersécurité », « IA »…), tirées des catégories RSS.
     var categories: [String] = []
+    /// Image d'illustration de l'article (media:content du flux).
+    var imageURL: URL? = nil
 
     /// Auteur sans l'émoji décoratif (« Korben ✨ » → « Korben »).
     var authorName: String {
         author.unicodeScalars.filter { !$0.properties.isEmoji || $0.isASCII }
             .map(String.init).joined().trimmingCharacters(in: .whitespaces)
+    }
+}
+
+extension VeilleItem {
+    /// Premier mot-clé surveillé présent dans le titre ou le résumé (mot entier,
+    /// sans tenir compte des majuscules ni des accents : « ia » trouve « IA », pas « social »).
+    func matchedKeyword(in keywords: [String]) -> String? {
+        let text = (title + " " + summary).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        return keywords.first { kw in
+            let k = kw.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .trimmingCharacters(in: .whitespaces)
+            guard !k.isEmpty else { return false }
+            let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: k) + "(?![\\p{L}\\p{N}])"
+            return text.range(of: pattern, options: .regularExpression) != nil
+        }
+    }
+
+    /// Recherche libre dans le titre et le résumé.
+    func matches(search: String) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        return q.split(separator: " ").allSatisfy { word in
+            title.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
+            summary.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+}
+
+/// Étiquette orange « ★ Raspberry » : article qui contient un mot-clé surveillé.
+struct KeywordTag: View {
+    var text: String
+    var size: CGFloat = 10
+    var body: some View {
+        HStack(spacing: size * 0.25) {
+            Image(systemName: "star.fill").font(.system(size: size * 0.8, weight: .bold))
+            Text(text)
+        }
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, size * 0.55)
+            .padding(.vertical, size * 0.15)
+            .background(KorbenStyle.orange, in: Capsule())
     }
 }
 
@@ -59,6 +106,63 @@ enum KorbenAPI {
         if articles.isEmpty { throw URLError(.cannotParseResponse) }
         return Veille(articles: articles, news: [], fetchedAt: Date())
     }
+
+    /// Télécharge une image et la réduit (maxPixel = plus grand côté, en pixels).
+    /// Les images du site pèsent jusqu'à 2 Mo : ImageIO les réduit sans les décoder en entier.
+    static func thumbnail(_ url: URL, maxPixel: Int) async -> CGImage? {
+        if let img = SharedStore.cachedImage(url, maxPixel: maxPixel) { return img }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("KorbenVeille/1.0 (macOS; lecteur RSS)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        SharedStore.storeImage(img, for: url, maxPixel: maxPixel)
+        return img
+    }
+
+    /// Version « estompée » d'une image, comme le logo monochrome : blanc pur dont l'opacité suit
+    /// la luminosité. Quand macOS estompe les widgets, une image opaque devient un bloc gris uni ;
+    /// celle-ci garde ses formes.
+    static func monochrome(_ image: CGImage) -> CGImage? {
+        let w = image.width, h = image.height
+        guard let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let out = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        gray.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let gData = gray.data, let oData = out.data else { return nil }
+        let g = gData.bindMemory(to: UInt8.self, capacity: gray.bytesPerRow * h)
+        let o = oData.bindMemory(to: UInt8.self, capacity: out.bytesPerRow * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                // Opacité de 10 % (noir) à 85 % (blanc) ; blanc prémultiplié : R = G = B = A.
+                let a = UInt8(25 + Int(g[y * gray.bytesPerRow + x]) * 192 / 255)
+                let i = y * out.bytesPerRow + x * 4
+                o[i] = a; o[i + 1] = a; o[i + 2] = a; o[i + 3] = a
+            }
+        }
+        return out.makeImage()
+    }
+
+    /// Vignettes des articles donnés, téléchargées en parallèle (clé : id de l'article).
+    static func thumbnails(for items: [VeilleItem], maxPixel: Int) async -> [String: CGImage] {
+        await withTaskGroup(of: (String, CGImage?).self) { group in
+            for item in items {
+                guard let url = item.imageURL else { continue }
+                group.addTask { (item.id, await thumbnail(url, maxPixel: maxPixel)) }
+            }
+            var out: [String: CGImage] = [:]
+            for await (id, img) in group { if let img { out[id] = img } }
+            return out
+        }
+    }
 }
 
 /// Lecteur RSS 2.0 minimal : title, link, guid, pubDate, dc:creator, description.
@@ -86,6 +190,10 @@ final class RSSParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String] = [:]) {
         if name == "item" { current = [:]; currentCategories = [] }
+        // Image : l'aperçu léger (mobile:cover) si présent, sinon la première image media:content.
+        if current != nil, name == "mobile:cover", let preview = attributes["preview"] { current?["preview"] = preview }
+        if current != nil, name == "media:content", attributes["medium"] == "image" || (attributes["type"] ?? "").hasPrefix("image/"),
+           current?["image"] == nil, let url = attributes["url"] { current?["image"] = url }
         text = ""
     }
 
@@ -156,7 +264,8 @@ final class RSSParser: NSObject, XMLParserDelegate {
                           summary: (c["description"] ?? "").strippingHTML.decodingHTMLEntities,
                           link: link,
                           date: c["pubDate"].flatMap { dateFormatter.date(from: $0) },
-                          author: c["dc:creator"] ?? "Korben")
+                          author: c["dc:creator"] ?? "Korben",
+                          imageURL: (c["preview"] ?? c["image"]).flatMap(URL.init(string:)))
     }
 }
 
@@ -179,6 +288,24 @@ extension String {
     }
 }
 
+/// Cache des vignettes de l'app (chaque image n'est téléchargée qu'une fois).
+actor ThumbnailCache {
+    static let shared = ThumbnailCache()
+    private var images: [URL: CGImage] = [:]
+    private var pending: [URL: Task<CGImage?, Never>] = [:]
+
+    func image(_ url: URL, maxPixel: Int = 400) async -> CGImage? {
+        if let img = images[url] { return img }
+        if let task = pending[url] { return await task.value }
+        let task = Task { await KorbenAPI.thumbnail(url, maxPixel: maxPixel) }
+        pending[url] = task
+        let img = await task.value
+        pending[url] = nil
+        if let img { images[url] = img }
+        return img
+    }
+}
+
 // MARK: - Style inspiré de korben.info
 
 enum KorbenStyle {
@@ -186,11 +313,36 @@ enum KorbenStyle {
     static let card = Color(red: 30/255, green: 41/255, blue: 59/255)       // #1e293b
     static let orange = Color(red: 230/255, green: 103/255, blue: 0)        // #e66700
     static let orangeDark = Color(red: 199/255, green: 81/255, blue: 0)     // #c75100
+    /// Titres des articles qui contiennent un mot-clé surveillé (widget).
+    static let orangeLight = Color(red: 1, green: 0.72, blue: 0.45)        // #ffb873
     static let title = Color(red: 241/255, green: 245/255, blue: 249/255)   // #f1f5f9
     /// Opacité du fond du widget. macOS dessine sa propre couche grise opaque sous les
     /// widgets en couleurs : une valeur < 1 laisse voir ce gris, pas le fond d'écran.
     static let widgetOpacity = 1.0
     static let meta = Color(red: 148/255, green: 163/255, blue: 184/255)    // #94a3b8
+
+    /// Couleur propre à chaque rubrique (étiquettes de l'app et du widget).
+    static func color(forSection s: String) -> Color {
+        switch s {
+        case "IA": Color(red: 0.69, green: 0.58, blue: 1.00)
+        case "Cybersécurité": Color(red: 0.98, green: 0.45, blue: 0.45)
+        case "Linux & open source": Color(red: 0.30, green: 0.87, blue: 0.50)
+        case "Vie privée": Color(red: 0.18, green: 0.83, blue: 0.75)
+        case "Jeux vidéo": Color(red: 0.96, green: 0.45, blue: 0.71)
+        case "Hardware & DIY", "RISC-V": Color(red: 0.98, green: 0.78, blue: 0.20)
+        case "Windows": Color(red: 0.38, green: 0.65, blue: 0.98)
+        case "Apple & mobile": Color(red: 0.82, green: 0.85, blue: 0.90)
+        case "Business": Color(red: 0.64, green: 0.90, blue: 0.21)
+        case "Auto-hébergement": Color(red: 0.13, green: 0.83, blue: 0.93)
+        case "Réseaux & Internet": Color(red: 0.51, green: 0.55, blue: 0.97)
+        case "Multimédia & culture": Color(red: 0.91, green: 0.47, blue: 0.98)
+        case "Tutoriels": Color(red: 0.99, green: 0.83, blue: 0.55)
+        case "Développement": Color(red: 0.22, green: 0.74, blue: 0.97)
+        case "Robots & drones": Color(red: 0.62, green: 0.69, blue: 0.78)
+        case "Rétro-informatique": Color(red: 0.96, green: 0.62, blue: 0.20)
+        default: meta
+        }
+    }
 
     static func relative(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "" }
@@ -232,6 +384,23 @@ struct KorbenBadge: View {
                 .padding(.horizontal, size * 0.3)
                 .background(KorbenStyle.orange)
         }
+    }
+}
+
+/// Étiquette colorée d'une rubrique (« IA », « Cybersécurité »…).
+struct SectionTag: View {
+    var text: String
+    var size: CGFloat = 10
+    var body: some View {
+        let c = KorbenStyle.color(forSection: text)
+        Text(text)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(c)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, size * 0.55)
+            .padding(.vertical, size * 0.15)
+            .background(c.opacity(0.16), in: Capsule())
     }
 }
 
