@@ -22,7 +22,7 @@ APPEX="$APP/Contents/PlugIns/KorbenWidget.appex"
 rm -rf "$BUILD"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
 cp Resources/korben-logo.png Resources/korben-logo-mono.png Resources/AppIcon.icns "$APP/Contents/Resources/"
-cp Resources/korben-logo.png Resources/korben-logo-mono.png "$APPEX/Contents/Resources/"
+cp Resources/korben-logo.png Resources/korben-logo-mono.png Resources/AppIcon.icns "$APPEX/Contents/Resources/"
 
 echo "▸ Compilation de l'app"
 swiftc -O -parse-as-library -sdk "$SDK" -target "$TARGET" \
@@ -68,6 +68,7 @@ cat > "$APPEX/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>Veille Korben</string>
   <key>CFBundleExecutable</key><string>KorbenWidget</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>$BUILD_NUM</string>
   <key>CFBundleDevelopmentRegion</key><string>fr</string>

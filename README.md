@@ -25,6 +25,25 @@ Quand macOS estompe les widgets du bureau, le logo passe en version monochrome d
 (`korben-logo-mono.png`) pour rester lisible. Le widget se met à jour toutes les 30 minutes (toutes les 15 minutes après une erreur réseau).
 L'app « Korben Veille » affiche la même veille avec les résumés et un bouton Rafraîchir.
 
+## Trier et filtrer dans l'app
+
+L'app affiche tout le flux (une soixantaine d'articles). Trois menus au-dessus de la liste :
+
+- **Rubrique** : Business, IA, Cybersécurité, Linux & open source, Vie privée, Jeux vidéo,
+  Hardware & DIY, Windows… La liste se construit à partir des articles reçus.
+- **Auteur** : Korben ou Vincent Lautier.
+- **Tri** : les plus récents ou les plus anciens d'abord.
+
+Le nombre d'articles affichés apparaît à droite, avec un bouton **Effacer** pour retirer les filtres.
+Les choix sont gardés d'une ouverture à l'autre. Chaque carte montre aussi ses rubriques en étiquettes.
+
+Les rubriques viennent des balises `<category>` du flux RSS. Le flux mélange les rubriques du
+site (`cybersecurite/malwares-menaces`) et des mots-clés libres (« GTA 6 ») : seules les rubriques
+principales sont gardées. Un article peut en avoir plusieurs et apparaît alors dans chacune.
+
+Le widget, lui, n'a pas ces filtres : un widget réglable (clic droit › Modifier le widget)
+demande les App Intents, dont les métadonnées ne sont produites que par Xcode.
+
 ## Construire et installer
 
 Aucun Xcode n'est nécessaire, les outils en ligne de commande d'Apple suffisent :
@@ -38,9 +57,9 @@ Ensuite : clic droit sur le bureau › **Modifier les widgets**, cherchez « Kor
 
 ## Fichiers
 
-- `Sources/Shared/KorbenAPI.swift` : appel MCP, modèle, couleurs et badge.
+- `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques), modèle, couleurs et logo.
 - `Sources/Widget/KorbenWidget.swift` : widget (3 tailles).
-- `Sources/App/KorbenVeilleApp.swift` : app hôte.
+- `Sources/App/KorbenVeilleApp.swift` : app hôte (liste complète, menus Rubrique, Auteur et Tri).
 - `Tools/RenderPreviews.swift` : génère les aperçus PNG dans `Apercus/`.
 - `Tools/MakeShowcase.swift` : assemble ces aperçus en `Apercus/vitrine.png`.
 

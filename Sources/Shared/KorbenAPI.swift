@@ -11,6 +11,14 @@ struct VeilleItem: Identifiable, Hashable, Codable {
     var link: URL
     var date: Date?
     var author: String   // « Korben ✨ », « Vincent Lautier »…
+    /// Rubriques du site (« Cybersécurité », « IA »…), tirées des catégories RSS.
+    var categories: [String] = []
+
+    /// Auteur sans l'émoji décoratif (« Korben ✨ » → « Korben »).
+    var authorName: String {
+        author.unicodeScalars.filter { !$0.properties.isEmoji || $0.isASCII }
+            .map(String.init).joined().trimmingCharacters(in: .whitespaces)
+    }
 }
 
 struct Veille: Codable {
@@ -49,7 +57,7 @@ enum KorbenAPI {
         let articles = RSSParser.parse(data)
             .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         if articles.isEmpty { throw URLError(.cannotParseResponse) }
-        return Veille(articles: Array(articles.prefix(12)), news: [], fetchedAt: Date())
+        return Veille(articles: articles, news: [], fetchedAt: Date())
     }
 }
 
@@ -57,6 +65,7 @@ enum KorbenAPI {
 final class RSSParser: NSObject, XMLParserDelegate {
     private var items: [VeilleItem] = []
     private var current: [String: String]?
+    private var currentCategories: [String] = []
     private var text = ""
 
     static func parse(_ data: Data) -> [VeilleItem] {
@@ -76,7 +85,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String] = [:]) {
-        if name == "item" { current = [:] }
+        if name == "item" { current = [:]; currentCategories = [] }
         text = ""
     }
 
@@ -90,12 +99,51 @@ final class RSSParser: NSObject, XMLParserDelegate {
         switch name {
         case "title", "link", "guid", "pubDate", "dc:creator", "description":
             if current?[name] == nil { current?[name] = value }
+        case "category":
+            if !value.isEmpty { currentCategories.append(value) }
         case "item":
-            if let c = current, let item = Self.makeItem(c) { items.append(item) }
+            if let c = current, var item = Self.makeItem(c) {
+                item.categories = Self.sections(from: currentCategories)
+                items.append(item)
+            }
             current = nil
         default: break
         }
         text = ""
+    }
+
+    /// Le flux mélange les rubriques du site (slugs : « cybersecurite/malwares-menaces »)
+    /// et des mots-clés libres (« GTA 6 »). On ne garde que les rubriques principales.
+    static let sectionNames: [String: String] = [
+        "actualites-business": "Business",
+        "apple-mobile": "Apple & mobile",
+        "auto-hébergement": "Auto-hébergement",
+        "self-hosting": "Auto-hébergement",
+        "cybersecurite": "Cybersécurité",
+        "developpement": "Développement",
+        "hardware-diy": "Hardware & DIY",
+        "intelligence-artificielle": "IA",
+        "jeux-video": "Jeux vidéo",
+        "linux-open-source": "Linux & open source",
+        "multimedia-culture": "Multimédia & culture",
+        "reseaux-internet": "Réseaux & Internet",
+        "risc-v": "RISC-V",
+        "robots-drones-vehicules": "Robots & drones",
+        "rétro-informatique": "Rétro-informatique",
+        "tutoriels-guides": "Tutoriels",
+        "vie-privee-anonymat": "Vie privée",
+        "windows": "Windows",
+    ]
+
+    static func sections(from categories: [String]) -> [String] {
+        var out: [String] = []
+        for c in categories where c == c.lowercased() && !c.contains(" ") && (c.contains("-") || c.contains("/") || sectionNames[c] != nil) {
+            let root = String(c.split(separator: "/").first ?? "")
+            guard !root.isEmpty else { continue }
+            let label = sectionNames[root] ?? root.replacingOccurrences(of: "-", with: " ").capitalized
+            if !out.contains(label) { out.append(label) }
+        }
+        return out
     }
 
     private static func makeItem(_ c: [String: String]) -> VeilleItem? {
