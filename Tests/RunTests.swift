@@ -50,6 +50,7 @@ struct RunTests {
         check("& isolé conservé", "Tom & Jerry &inconnue; &#zz;".decodingHTMLEntities == "Tom & Jerry &inconnue; &#zz;")
         check("& en fin de texte", "fin &".decodingHTMLEntities == "fin &")
         check("balises retirées", "<p>Un <b>test</b></p>".strippingHTML == "Un test")
+        check("balises → espace, sans mots collés", "Un<br>deux</p><p>trois".strippingHTML == "Un deux trois")
     }
 
     // MARK: Adresses
@@ -144,7 +145,7 @@ struct RunTests {
             VeilleItem(id: "https://korben.info/\(i)", title: "Article \(i)", summary: "", link: URL(string: "https://korben.info/\(i)")!,
                        date: nil, author: "Korben")
         }
-        SharedStore.setSaved([])
+        try? FileManager.default.removeItem(at: SharedStore.base.appendingPathComponent("plus-tard.json"))
         check("ajout puis retrait", SharedStore.toggleSaved(item(1)) && SharedStore.savedIDs() == ["https://korben.info/1"]
               && !SharedStore.toggleSaved(item(1)) && SharedStore.saved().isEmpty)
 
@@ -156,7 +157,7 @@ struct RunTests {
         SharedStore.setRead("https://korben.info/0", false)
         check("marquer comme non lu", !SharedStore.readIDs().contains("https://korben.info/0"))
 
-        let v = Veille(articles: [item(1), item(500)], news: [], fetchedAt: Date())
+        let v = Veille(articles: [item(1), item(500)], fetchedAt: Date())
         SharedStore.save(v)
         check("flux en cache relu à l'identique", SharedStore.cachedVeille()?.articles.map(\.id) == v.articles.map(\.id))
         SharedStore.toggleSaved(id: "https://korben.info/500")

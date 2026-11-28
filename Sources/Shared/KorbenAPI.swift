@@ -29,12 +29,10 @@ extension VeilleItem {
     /// sans tenir compte des majuscules ni des accents : « ia » trouve « IA », pas « social »).
     func matchedKeyword(in keywords: [String]) -> String? {
         let text = (title + " " + summary).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let range = NSRange(text.startIndex..., in: text)
         return keywords.first { kw in
-            let k = kw.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                .trimmingCharacters(in: .whitespaces)
-            guard !k.isEmpty else { return false }
-            let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: k) + "(?![\\p{L}\\p{N}])"
-            return text.range(of: pattern, options: .regularExpression) != nil
+            guard let regex = KeywordRegexes.regex(for: kw) else { return false }
+            return regex.firstMatch(in: text, range: range) != nil
         }
     }
 
@@ -46,6 +44,25 @@ extension VeilleItem {
             title.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
             summary.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
+    }
+}
+
+/// Expressions des mots-clés, compilées une seule fois (la liste est relue à chaque rendu).
+enum KeywordRegexes {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: NSRegularExpression] = [:]
+
+    static func regex(for keyword: String) -> NSRegularExpression? {
+        lock.lock(); defer { lock.unlock() }
+        if let r = cache[keyword] { return r }
+        let k = keyword.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespaces)
+        guard !k.isEmpty else { return nil }
+        let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: k) + "(?![\\p{L}\\p{N}])"
+        guard let r = try? NSRegularExpression(pattern: pattern) else { return nil }
+        if cache.count > 100 { cache.removeAll() }
+        cache[keyword] = r
+        return r
     }
 }
 
@@ -70,7 +87,6 @@ struct KeywordTag: View {
 
 struct Veille: Codable {
     var articles: [VeilleItem]
-    var news: [VeilleItem]
     var fetchedAt: Date
 
     static let sample = Veille(
@@ -85,7 +101,6 @@ struct Veille: Codable {
                        summary: "57 services neutralisés.",
                        link: URL(string: "https://korben.info/")!, date: Date().addingTimeInterval(-10800), author: "Korben ✨"),
         ],
-        news: [],
         fetchedAt: Date())
 }
 
@@ -117,21 +132,31 @@ enum KorbenAPI {
     }
 
     /// Télécharge au plus maxBytes octets (https uniquement, code 200 exigé).
+    /// User-Agent honnête, à la version de l'app (« dev » hors bundle, pour les tests).
+    static let userAgent: String = {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        return "KorbenVeille/\(v) (macOS; lecteur RSS)"
+    }()
+
+    /// Télécharge au plus maxBytes octets (https uniquement, code 200 exigé).
+    /// Les données arrivent par blocs (LimitedDownload) ; la requête est annulée dès que la
+    /// limite est dépassée.
     static func download(_ url: URL, maxBytes: Int, accept: String, timeout: TimeInterval) async throws -> Data {
         guard isSafeHTTPS(url) else { throw URLError(.unsupportedURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
-        req.setValue("KorbenVeille/1.1 (macOS; lecteur RSS)", forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(accept, forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: req)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
-        if http.expectedContentLength > Int64(maxBytes) { throw URLError(.dataLengthExceedsMaximum) }
-        var data = Data()
-        data.reserveCapacity(min(max(Int(http.expectedContentLength), 0), maxBytes))
-        for try await byte in bytes {
-            data.append(byte)
-            if data.count > maxBytes { throw URLError(.dataLengthExceedsMaximum) }
+        let task = session.dataTask(with: req)
+        let receiver = LimitedDownload(maxBytes: maxBytes)
+        task.delegate = receiver
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                receiver.continuation = continuation
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
         }
-        return data
     }
 
     static func fetchVeille() async throws -> Veille {
@@ -140,7 +165,7 @@ enum KorbenAPI {
         let articles = RSSParser.parse(data)
             .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         if articles.isEmpty { throw URLError(.cannotParseResponse) }
-        return Veille(articles: articles, news: [], fetchedAt: Date())
+        return Veille(articles: articles, fetchedAt: Date())
     }
 
     /// Télécharge une image et la réduit (maxPixel = plus grand côté, en pixels).
@@ -203,10 +228,50 @@ enum KorbenAPI {
 }
 
 /// Redirections : uniquement vers une adresse https (pas de repli vers http ni d'autre schéma).
-final class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
+class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         KorbenAPI.isSafeHTTPS(request.url) ? request : nil
+    }
+}
+
+/// Réception d'un téléchargement par blocs, plafonnée à maxBytes.
+/// Délégué propre à la tâche : il hérite du refus des redirections hors https.
+/// URLSession appelle ces méthodes l'une après l'autre (file de délégué série).
+final class LimitedDownload: HTTPSOnlyRedirects, URLSessionDataDelegate, @unchecked Sendable {
+    private let maxBytes: Int
+    private var data = Data()
+    private var failure: Error?
+    var continuation: CheckedContinuation<Data, Error>?
+
+    init(maxBytes: Int) { self.maxBytes = maxBytes }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            failure = URLError(.badServerResponse); completionHandler(.cancel); return
+        }
+        if http.expectedContentLength > Int64(maxBytes) {
+            failure = URLError(.dataLengthExceedsMaximum); completionHandler(.cancel); return
+        }
+        data.reserveCapacity(min(max(Int(http.expectedContentLength), 0), maxBytes))
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        guard failure == nil else { return }
+        data.append(chunk)
+        if data.count > maxBytes {
+            failure = URLError(.dataLengthExceedsMaximum)
+            data = Data()
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let e = failure ?? error { continuation?.resume(throwing: e) }
+        else { continuation?.resume(returning: data) }
+        continuation = nil
     }
 }
 
@@ -216,6 +281,13 @@ final class RSSParser: NSObject, XMLParserDelegate {
     private var current: [String: String]?
     private var currentCategories: [String] = []
     private var text = ""
+    /// Un formateur par lecture : DateFormatter n'est pas fait pour être partagé entre fils.
+    private let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return f
+    }()
 
     static func parse(_ data: Data) -> [VeilleItem] {
         let delegate = RSSParser()
@@ -226,13 +298,6 @@ final class RSSParser: NSObject, XMLParserDelegate {
         parser.parse()
         return delegate.items
     }
-
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return f
-    }()
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                 qualifiedName: String?, attributes: [String: String] = [:]) {
@@ -259,7 +324,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
         case "category":
             if !value.isEmpty { currentCategories.append(value) }
         case "item":
-            if let c = current, var item = Self.makeItem(c) {
+            if let c = current, var item = Self.makeItem(c, dates: dateFormatter) {
                 item.categories = Self.sections(from: currentCategories)
                 items.append(item)
             }
@@ -303,7 +368,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
         return out
     }
 
-    private static func makeItem(_ c: [String: String]) -> VeilleItem? {
+    private static func makeItem(_ c: [String: String], dates: DateFormatter) -> VeilleItem? {
         guard let title = c["title"], !title.isEmpty else { return nil }
         // guid = adresse propre de l'article (sans les paramètres de suivi du lien RSS).
         // Seuls les liens https sont gardés : ils sont ouverts par l'app (NSWorkspace).
@@ -313,7 +378,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
                           title: title.decodingHTMLEntities,
                           summary: (c["description"] ?? "").strippingHTML.decodingHTMLEntities,
                           link: link,
-                          date: c["pubDate"].flatMap { dateFormatter.date(from: $0) },
+                          date: c["pubDate"].flatMap { dates.date(from: $0) },
                           author: c["dc:creator"] ?? "Korben",
                           imageURL: [c["preview"], c["image"]].compactMap { $0.flatMap(URL.init(string:)) }
                               .first(where: KorbenAPI.isSafeHTTPS))
@@ -322,7 +387,10 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
 extension String {
     var strippingHTML: String {
-        replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        // Une balise devient un espace (« a<br>b » → « a b »), puis les espaces sont regroupés.
+        replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Décode les entités HTML en une seule passe (« &amp;#60; » reste « &#60; », pas « < »).
@@ -364,17 +432,24 @@ extension String {
 /// Cache des vignettes de l'app (chaque image n'est téléchargée qu'une fois).
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
-    private var images: [URL: CGImage] = [:]
+    /// Borné : l'app reste ouverte des jours dans la barre des menus. NSCache libère aussi
+    /// la mémoire de lui-même quand le système en manque.
+    private let images: NSCache<NSURL, CGImage> = {
+        let c = NSCache<NSURL, CGImage>()
+        c.countLimit = 150
+        c.totalCostLimit = 48 * 1024 * 1024   // octets décodés
+        return c
+    }()
     private var pending: [URL: Task<CGImage?, Never>] = [:]
 
     func image(_ url: URL, maxPixel: Int = 400) async -> CGImage? {
-        if let img = images[url] { return img }
+        if let img = images.object(forKey: url as NSURL) { return img }
         if let task = pending[url] { return await task.value }
         let task = Task { await KorbenAPI.thumbnail(url, maxPixel: maxPixel) }
         pending[url] = task
         let img = await task.value
         pending[url] = nil
-        if let img { images[url] = img }
+        if let img { images.setObject(img, forKey: url as NSURL, cost: img.bytesPerRow * img.height) }
         return img
     }
 }
@@ -420,11 +495,15 @@ enum KorbenStyle {
     static func relative(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "" }
         if abs(now.timeIntervalSince(date)) < 60 { return "à l'instant" }
+        return relativeFormatter.localizedString(for: date, relativeTo: now)
+    }
+
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: "fr_FR")
         f.unitsStyle = .short
-        return f.localizedString(for: date, relativeTo: now)
-    }
+        return f
+    }()
 }
 
 /// Le pavé orange « KORBEN », légèrement penché comme sur le site.

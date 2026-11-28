@@ -33,7 +33,8 @@ enum SharedStore {
     @discardableResult
     static func withLock<T>(_ body: () throws -> T) rethrows -> T {
         let fd = open(base.appendingPathComponent(".verrou").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
-        if fd >= 0 { flock(fd, LOCK_EX) }
+        // Un signal peut interrompre l'attente du verrou (EINTR) : on attend de nouveau.
+        if fd >= 0 { while flock(fd, LOCK_EX) == -1 && errno == EINTR {} }
         defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
         return try body()
     }
@@ -43,8 +44,16 @@ enum SharedStore {
 
     // MARK: Flux
 
+    /// Échec d'un rafraîchissement demandé (force) : korben.info injoignable.
+    /// cached = dernier flux connu, que l'appelant peut afficher en signalant l'état hors ligne.
+    struct Offline: Error {
+        let cached: Veille?
+        let underlying: Error
+    }
+
     /// Flux en cache s'il a moins de maxAge secondes, sinon téléchargé (et mis en cache).
-    /// En cas d'échec réseau, le dernier flux connu est renvoyé, quel que soit son âge.
+    /// En cas d'échec réseau, le dernier flux connu est renvoyé, quel que soit son âge,
+    /// sauf si force est demandé : l'erreur Offline est alors levée (avec ce flux).
     static func veille(maxAge: TimeInterval, force: Bool = false) async throws -> Veille {
         let cached = cachedVeille()
         if !force, let cached, Date().timeIntervalSince(cached.fetchedAt) < maxAge { return cached }
@@ -53,6 +62,7 @@ enum SharedStore {
             save(v)
             return v
         } catch {
+            if force { throw Offline(cached: cached, underlying: error) }
             if let cached { return cached }
             throw error
         }
@@ -80,7 +90,8 @@ enum SharedStore {
 
     static func savedIDs() -> Set<String> { Set(saved().map(\.id)) }
 
-    static func setSaved(_ items: [VeilleItem]) {
+    /// À appeler sous withLock uniquement.
+    private static func setSaved(_ items: [VeilleItem]) {
         if let data = try? JSONEncoder().encode(items) { try? data.write(to: savedFile, options: .atomic) }
     }
 
@@ -151,11 +162,17 @@ enum SharedStore {
 
     // MARK: Vignettes
 
-    private static func imageFile(_ url: URL, maxPixel: Int) -> URL {
-        // Empreinte FNV-1a de l'adresse : nom de fichier court et stable.
+    private static var imagesDir: URL { base.appendingPathComponent("images", isDirectory: true) }
+
+    /// Empreinte FNV-1a de l'adresse : début de nom de fichier court et stable.
+    private static func imageKey(_ url: URL) -> String {
         var h: UInt64 = 0xcbf29ce484222325
         for b in url.absoluteString.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
-        return base.appendingPathComponent("images/\(String(h, radix: 16))-\(maxPixel).jpg")
+        return String(h, radix: 16)
+    }
+
+    private static func imageFile(_ url: URL, maxPixel: Int) -> URL {
+        imagesDir.appendingPathComponent("\(imageKey(url))-\(maxPixel).jpg")
     }
 
     static func cachedImage(_ url: URL, maxPixel: Int) -> CGImage? {
@@ -164,19 +181,27 @@ enum SharedStore {
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
+    /// Écrit la vignette dans un fichier temporaire du même dossier, puis la met en place
+    /// d'un coup (rename) : l'app et le widget ne lisent jamais un JPEG à moitié écrit.
     static func storeImage(_ image: CGImage, for url: URL, maxPixel: Int) {
         let file = imageFile(url, maxPixel: maxPixel)
-        guard let dest = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+        let tmp = imagesDir.appendingPathComponent(".\(UUID().uuidString).tmp")
+        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        CGImageDestinationFinalize(dest)
+        if !CGImageDestinationFinalize(dest) || rename(tmp.path, file.path) != 0 {
+            try? FileManager.default.removeItem(at: tmp)
+        }
     }
 
-    /// Supprime les vignettes de plus de 3 jours (le flux n'en couvre que 2).
+    /// Supprime les vignettes de plus de 3 jours (le flux n'en couvre que 2), sauf celles
+    /// des articles « À lire plus tard », qui restent affichés plus longtemps.
     private static func pruneImages() {
-        let dir = base.appendingPathComponent("images")
+        let keep = Set(saved().compactMap(\.imageURL).map(imageKey))
         let limit = Date().addingTimeInterval(-3 * 24 * 3600)
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: imagesDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for f in files {
+            let key = String(f.lastPathComponent.prefix { $0 != "-" })
+            if keep.contains(key) { continue }
             if let d = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, d < limit {
                 try? FileManager.default.removeItem(at: f)
             }

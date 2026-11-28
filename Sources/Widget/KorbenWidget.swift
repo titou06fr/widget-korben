@@ -51,18 +51,26 @@ struct Provider: AppIntentTimelineProvider {
         WidgetState.forceRefresh = false
         let maxAge = TimeInterval((configuration.frequence.minutes - 1) * 60)
         do {
-            var v = try await SharedStore.veille(maxAge: maxAge, force: force)
+            var v: Veille
+            var offline = false
+            do {
+                v = try await SharedStore.veille(maxAge: maxAge, force: force)
+            } catch let e as SharedStore.Offline where e.cached != nil {
+                // ↻ sans réseau : on garde le dernier flux, et on réessaie dans 15 minutes.
+                v = e.cached!
+                offline = true
+            }
             v.articles = configuration.filter(v.articles)
             // 10 articles au plus sont affichés (très grand format, flèches du petit).
             let shown = Array(v.articles.prefix(10))
             let thumbs = await KorbenAPI.thumbnails(for: shown, maxPixel: 360)
             let n = max(shown.count, 1)
-            return VeilleEntry(date: Date(), veille: v, error: false, filterLabel: configuration.label,
+            return VeilleEntry(date: Date(), veille: v, error: offline, filterLabel: configuration.label,
                                thumbnails: thumbs, smallIndex: ((WidgetState.smallIndex % n) + n) % n,
                                saved: SharedStore.savedIDs(), read: SharedStore.readIDs(),
                                keywords: SharedStore.keywords())
         } catch {
-            return VeilleEntry(date: Date(), veille: Veille(articles: [], news: [], fetchedAt: Date()),
+            return VeilleEntry(date: Date(), veille: Veille(articles: [], fetchedAt: Date()),
                                error: true, filterLabel: configuration.label)
         }
     }

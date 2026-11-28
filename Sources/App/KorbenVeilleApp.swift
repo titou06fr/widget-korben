@@ -56,8 +56,13 @@ final class VeilleModel: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    /// Derniers articles pour le menu de la barre des menus (flux en mémoire, sinon le cache).
-    var latest: [VeilleItem] { Array((veille ?? SharedStore.cachedVeille())?.articles.prefix(8) ?? []) }
+    /// Derniers articles pour le menu de la barre des menus (flux en mémoire, sinon le cache,
+    /// lu une seule fois au démarrage plutôt qu'à chaque affichage du menu).
+    var latest: [VeilleItem] { veille.map { Array($0.articles.prefix(8)) } ?? cachedLatest }
+    private let cachedLatest = Array(SharedStore.cachedVeille()?.articles.prefix(8) ?? [])
+
+    /// Un seul chargement à la fois (minuterie de 15 min, clic sur Rafraîchir, ouverture de session…).
+    private var isFetching = false
 
     private init() {
         // Tant que l'app tourne (fenêtre ouverte ou non : elle reste dans la barre des menus),
@@ -160,6 +165,9 @@ final class VeilleModel: ObservableObject {
     /// que si le flux a changé : macOS limite le nombre de rechargements par jour (budget WidgetKit),
     /// et ceux demandés par une app en arrière-plan entament ce budget.
     func load(background: Bool = false) async {
+        guard !isFetching else { return }
+        isFetching = true
+        defer { isFetching = false; loading = false }
         if !background { loading = true }
         failed = false
         do {
@@ -173,10 +181,13 @@ final class VeilleModel: ObservableObject {
             if notifyKeywords && !keywords.isEmpty {
                 await Notifier.shared.notify(v.articles.compactMap { a in keyword(for: a).map { (a, $0) } })
             }
+        } catch let e as SharedStore.Offline {
+            // Hors ligne : on signale l'échec, en gardant (ou en affichant) le dernier flux connu.
+            failed = true
+            if veille == nil { veille = e.cached }
         } catch {
             failed = true
         }
-        loading = false
     }
 }
 
@@ -220,18 +231,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
     }
 
-    /// Clic sur l'icône du Dock sans fenêtre ouverte.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
+    /// Réouverture (Dock, Spotlight, Finder) alors que l'app est seulement dans la barre des menus :
+    /// elle reprend sa place dans le Dock, avec ses menus, et sa fenêtre revient.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        NSApp.setActivationPolicy(.regular)
+        if !flag, let w = NSApp.windows.first(where: { $0.title == Self.windowTitle }) {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return false
+        }
+        return true
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        var opened = false
         for url in urls where KorbenAPI.isSafeHTTPS(url) {
             NSWorkspace.shared.open(url)
             // Article ouvert depuis le widget : il passe en « lu ».
             SharedStore.setRead(url.absoluteString, true)
+            opened = true
         }
+        guard opened else { return }
         WidgetCenter.shared.reloadAllTimelines()
-        VeilleModel.shared.reloadShared()
-        if Date().timeIntervalSince(launchDate) < 3 {
+        let model = VeilleModel.shared
+        model.reloadShared()
+        // App lancée uniquement pour ce clic : elle se referme, sauf si elle doit rester
+        // résidente (ouverture de session ou alertes) ; elle part alors dans la barre des menus.
+        guard Date().timeIntervalSince(launchDate) < 3 else { return }
+        if model.launchAtLogin || model.notifyKeywords {
+            DispatchQueue.main.async {
+                NSApp.windows.filter { $0.title == Self.windowTitle }.forEach { $0.close() }
+                NSApp.setActivationPolicy(.accessory)
+            }
+            Task { await model.load(background: true) }
+        } else {
             application.terminate(nil)
         }
     }
@@ -240,7 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct KorbenVeilleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @ObservedObject var model = VeilleModel.shared
+    /// Pas observé ici : seules ContentView et MenuBarContent se redessinent quand le modèle change.
+    private let model = VeilleModel.shared
     var body: some Scene {
         WindowGroup(AppDelegate.windowTitle, id: "main") {
             ContentView(model: model)
@@ -303,6 +337,8 @@ struct ContentView: View {
     @State private var showKeywords = false
 
     var body: some View {
+        // Liste filtrée calculée une seule fois par rendu.
+        let items = veille != nil ? model.filtered : []
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -337,14 +373,16 @@ struct ContentView: View {
                         .fixedSize()
                         searchField
                     }
-                    filterBar
+                    filterBar(count: items.count)
                 }
 
-                if failed && veille == nil {
-                    Text("Impossible de joindre korben.info.").foregroundStyle(KorbenStyle.orange)
+                if failed {
+                    Label(veille == nil ? "Impossible de joindre korben.info."
+                                        : "Hors ligne : korben.info ne répond pas, voici le dernier flux reçu.",
+                          systemImage: "wifi.exclamationmark")
+                        .font(.callout).foregroundStyle(KorbenStyle.orange)
                 }
                 if veille != nil {
-                    let items = model.filtered
                     if items.isEmpty && model.vue == .plusTard && !model.isFiltering {
                         VStack(spacing: 6) {
                             Image(systemName: "bookmark").font(.title2).foregroundStyle(KorbenStyle.orange)
@@ -360,7 +398,10 @@ struct ContentView: View {
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 30)
                     } else {
-                        ForEach(items) { card($0) }
+                        // Paresseux : seules les cartes visibles (et leurs vignettes) sont chargées.
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(items) { card($0) }
+                        }
                     }
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity)
@@ -400,7 +441,7 @@ struct ContentView: View {
     }
 
     /// Menus Rubrique, Auteur et Tri, au-dessus de la liste.
-    private var filterBar: some View {
+    private func filterBar(count: Int) -> some View {
         HStack(spacing: 8) {
             Menu {
                 Picker("Rubrique", selection: $model.section) {
@@ -444,7 +485,7 @@ struct ContentView: View {
                     .buttonStyle(.link)
                     .tint(KorbenStyle.orange)
             }
-            Text("\(model.filtered.count) article\(model.filtered.count > 1 ? "s" : "")")
+            Text("\(count) article\(count > 1 ? "s" : "")")
                 .font(.caption).foregroundStyle(KorbenStyle.meta)
         }
         .controlSize(.small)
@@ -595,7 +636,8 @@ struct KeywordsPanel: View {
 }
 
 /// Notifications des mots-clés surveillés. Un clic sur la notification ouvre l'article.
-final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+@MainActor
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     private let defaults = UserDefaults.standard
 
@@ -611,7 +653,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     }
 
     func markNotified(_ items: [VeilleItem]) {
-        notified += items.map(\.id).filter { !notified.contains($0) }
+        var list = notified          // une seule lecture de UserDefaults
+        var known = Set(list)
+        for id in items.map(\.id) where known.insert(id).inserted { list.append(id) }
+        notified = list
     }
 
     /// Signale les nouveaux articles qui contiennent un mot-clé (3 notifications au plus, sinon un résumé).
@@ -641,10 +686,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         }
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .sound] }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let link = (info["link"] as? String).flatMap(URL.init(string:)), KorbenAPI.isSafeHTTPS(link) else { return }
         let id = info["id"] as? String
