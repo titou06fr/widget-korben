@@ -95,12 +95,48 @@ enum KorbenAPI {
     /// Flux complet : articles de Korben et brèves de Vincent Lautier (le flux /feed ne contient que les articles).
     static let feedURL = URL(string: "https://korben.info/feedfull")!
 
+    /// Limites de taille : le widget dispose de peu de mémoire (une trentaine de Mo) ;
+    /// une réponse anormale ne doit pas le faire planter. Le flux pèse ~500 Ko, les images ≤ 3 Mo.
+    static let maxFeedBytes = 8 * 1024 * 1024
+    static let maxImageBytes = 10 * 1024 * 1024
+    /// Au-delà, une image est ignorée (protection contre les images « bombes » de décompression).
+    static let maxImagePixels = 40_000_000
+
+    /// Session sans cookies ni cache disque, qui refuse toute redirection hors https.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: HTTPSOnlyRedirects(), delegateQueue: nil)
+    }()
+
+    /// N'accepte que les adresses https avec un nom d'hôte.
+    static func isSafeHTTPS(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    /// Télécharge au plus maxBytes octets (https uniquement, code 200 exigé).
+    static func download(_ url: URL, maxBytes: Int, accept: String, timeout: TimeInterval) async throws -> Data {
+        guard isSafeHTTPS(url) else { throw URLError(.unsupportedURL) }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.setValue("KorbenVeille/1.1 (macOS; lecteur RSS)", forHTTPHeaderField: "User-Agent")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: req)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
+        if http.expectedContentLength > Int64(maxBytes) { throw URLError(.dataLengthExceedsMaximum) }
+        var data = Data()
+        data.reserveCapacity(min(max(Int(http.expectedContentLength), 0), maxBytes))
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > maxBytes { throw URLError(.dataLengthExceedsMaximum) }
+        }
+        return data
+    }
+
     static func fetchVeille() async throws -> Veille {
-        var req = URLRequest(url: feedURL, timeoutInterval: 20)
-        req.setValue("KorbenVeille/1.0 (macOS; lecteur RSS)", forHTTPHeaderField: "User-Agent")
-        req.setValue("application/rss+xml, application/xml", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
+        let data = try await download(feedURL, maxBytes: maxFeedBytes,
+                                      accept: "application/rss+xml, application/xml", timeout: 20)
         let articles = RSSParser.parse(data)
             .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         if articles.isEmpty { throw URLError(.cannotParseResponse) }
@@ -110,12 +146,13 @@ enum KorbenAPI {
     /// Télécharge une image et la réduit (maxPixel = plus grand côté, en pixels).
     /// Les images du site pèsent jusqu'à 2 Mo : ImageIO les réduit sans les décoder en entier.
     static func thumbnail(_ url: URL, maxPixel: Int) async -> CGImage? {
+        guard isSafeHTTPS(url) else { return nil }
         if let img = SharedStore.cachedImage(url, maxPixel: maxPixel) { return img }
-        var req = URLRequest(url: url, timeoutInterval: 10)
-        req.setValue("KorbenVeille/1.0 (macOS; lecteur RSS)", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard let data = try? await download(url, maxBytes: maxImageBytes, accept: "image/*", timeout: 10),
+              let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0, w * h <= maxImagePixels else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -165,6 +202,14 @@ enum KorbenAPI {
     }
 }
 
+/// Redirections : uniquement vers une adresse https (pas de repli vers http ni d'autre schéma).
+final class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        KorbenAPI.isSafeHTTPS(request.url) ? request : nil
+    }
+}
+
 /// Lecteur RSS 2.0 minimal : title, link, guid, pubDate, dc:creator, description.
 final class RSSParser: NSObject, XMLParserDelegate {
     private var items: [VeilleItem] = []
@@ -175,6 +220,8 @@ final class RSSParser: NSObject, XMLParserDelegate {
     static func parse(_ data: Data) -> [VeilleItem] {
         let delegate = RSSParser()
         let parser = XMLParser(data: data)
+        // Pas d'entités ni de DTD externes (XXE) : le flux ne doit rien charger d'autre.
+        parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         parser.parse()
         return delegate.items
@@ -191,9 +238,11 @@ final class RSSParser: NSObject, XMLParserDelegate {
                 qualifiedName: String?, attributes: [String: String] = [:]) {
         if name == "item" { current = [:]; currentCategories = [] }
         // Image : l'aperçu léger (mobile:cover) si présent, sinon la première image media:content.
-        if current != nil, name == "mobile:cover", let preview = attributes["preview"] { current?["preview"] = preview }
+        // Seules les adresses https sont retenues (une image http ne doit pas masquer la suivante).
+        if current != nil, name == "mobile:cover", let preview = attributes["preview"],
+           KorbenAPI.isSafeHTTPS(URL(string: preview)) { current?["preview"] = preview }
         if current != nil, name == "media:content", attributes["medium"] == "image" || (attributes["type"] ?? "").hasPrefix("image/"),
-           current?["image"] == nil, let url = attributes["url"] { current?["image"] = url }
+           current?["image"] == nil, let url = attributes["url"], KorbenAPI.isSafeHTTPS(URL(string: url)) { current?["image"] = url }
         text = ""
     }
 
@@ -257,15 +306,17 @@ final class RSSParser: NSObject, XMLParserDelegate {
     private static func makeItem(_ c: [String: String]) -> VeilleItem? {
         guard let title = c["title"], !title.isEmpty else { return nil }
         // guid = adresse propre de l'article (sans les paramètres de suivi du lien RSS).
-        let raw = [c["guid"], c["link"]].compactMap { $0 }.first { $0.hasPrefix("http") } ?? ""
-        guard let link = URL(string: raw) else { return nil }
+        // Seuls les liens https sont gardés : ils sont ouverts par l'app (NSWorkspace).
+        guard let raw = [c["guid"], c["link"]].compactMap({ $0 }).first(where: { KorbenAPI.isSafeHTTPS(URL(string: $0)) }),
+              let link = URL(string: raw) else { return nil }
         return VeilleItem(id: raw,
                           title: title.decodingHTMLEntities,
                           summary: (c["description"] ?? "").strippingHTML.decodingHTMLEntities,
                           link: link,
                           date: c["pubDate"].flatMap { dateFormatter.date(from: $0) },
                           author: c["dc:creator"] ?? "Korben",
-                          imageURL: (c["preview"] ?? c["image"]).flatMap(URL.init(string:)))
+                          imageURL: [c["preview"], c["image"]].compactMap { $0.flatMap(URL.init(string:)) }
+                              .first(where: KorbenAPI.isSafeHTTPS))
     }
 }
 
@@ -274,17 +325,39 @@ extension String {
         replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
     }
 
+    /// Décode les entités HTML en une seule passe (« &amp;#60; » reste « &#60; », pas « < »).
+    /// Gère les entités nommées courantes et numériques (&#8217; et &#x2019;) ;
+    /// les codes invalides (0, substituts, hors Unicode) sont supprimés.
     var decodingHTMLEntities: String {
-        var s = self
-        let named = ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " "]
-        for (k, v) in named { s = s.replacingOccurrences(of: k, with: v) }
-        // Entités numériques restantes (&#8217; …)
-        while let r = s.range(of: "&#[0-9]+;", options: .regularExpression) {
-            let num = s[r].dropFirst(2).dropLast()
-            let rep = UInt32(num).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? ""
-            s.replaceSubrange(r, with: rep)
+        guard contains("&") else { return self }
+        let named: [String: String] = ["amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">", "nbsp": " ",
+                                       "hellip": "…", "laquo": "«", "raquo": "»", "rsquo": "’", "lsquo": "‘",
+                                       "ldquo": "“", "rdquo": "”", "ndash": "–", "mdash": "—", "euro": "€"]
+        var out = ""
+        out.reserveCapacity(count)
+        var i = startIndex
+        while i < endIndex {
+            guard self[i] == "&", let semi = self[i...].prefix(12).firstIndex(of: ";") else {
+                out.append(self[i]); i = index(after: i); continue
+            }
+            let body = self[index(after: i)..<semi]
+            var rep: String?
+            if body.hasPrefix("#x") || body.hasPrefix("#X") {
+                rep = UInt32(body.dropFirst(2), radix: 16).map(Self.scalarString)
+            } else if body.hasPrefix("#") {
+                rep = UInt32(body.dropFirst()).map(Self.scalarString)
+            } else {
+                rep = named[String(body)]
+            }
+            if let rep { out += rep; i = index(after: semi) }
+            else { out.append("&"); i = index(after: i) }
         }
-        return s
+        return out
+    }
+
+    private static func scalarString(_ code: UInt32) -> String {
+        guard code != 0, let s = Unicode.Scalar(code) else { return "" }
+        return String(Character(s))
     }
 }
 

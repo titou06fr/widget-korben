@@ -149,6 +149,23 @@ Limite connue : dans la galerie des widgets, Korben Veille s'affiche avec l'icô
 alors que l'icône est correcte dans le Dock et le Finder. Les apps tierces qui y ont leur icône
 sont distribuées par l'App Store ou notarisées (compte développeur payant).
 
+## Sécurité et budget de rafraîchissement
+
+Le flux et les images viennent d'Internet ; l'app et le widget s'en méfient :
+
+- seules les adresses **https** sont acceptées (liens d'articles, images), et une redirection vers
+  autre chose que https est refusée ;
+- les téléchargements sont plafonnés (8 Mo pour le flux, 10 Mo par image) et les images de plus de
+  40 mégapixels ignorées : une réponse anormale ne peut pas saturer la mémoire du widget ;
+- le XML est lu sans entités externes (pas de XXE), les entités HTML décodées en une seule passe ;
+- session réseau sans cookies ni cache disque ; l'app et le widget restent dans leur bac à sable.
+
+macOS limite le nombre de rechargements quotidiens de chaque widget. Avec l'actualisation
+« toutes les 15 minutes », il peut en sauter quelques-uns, surtout avec plusieurs widgets posés.
+Pour ménager ce budget, le flux n'est téléchargé qu'une fois pour tous les widgets (cache partagé),
+les flèches et marque-pages ne retéléchargent rien, et l'app ne recharge les widgets en arrière-plan
+que si le flux a changé.
+
 ## Fichiers
 
 - `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques, image), vignettes, couleurs et logo.

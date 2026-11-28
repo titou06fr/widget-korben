@@ -49,7 +49,7 @@ final class VeilleModel: ObservableObject {
         Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .seconds(15 * 60))
-                await self?.load()
+                await self?.load(background: true)
             }
         }
     }
@@ -140,13 +140,20 @@ final class VeilleModel: ObservableObject {
 
     func resetFilters() { section = Self.all; author = Self.all; search = "" }
 
-    func load() async {
-        loading = true; failed = false
+    /// background : relecture automatique (toutes les 15 min). Les widgets ne sont alors rechargés
+    /// que si le flux a changé : macOS limite le nombre de rechargements par jour (budget WidgetKit),
+    /// et ceux demandés par une app en arrière-plan entament ce budget.
+    func load(background: Bool = false) async {
+        if !background { loading = true }
+        failed = false
         do {
             // Passe par le cache partagé : le widget profite aussi du flux téléchargé ici.
+            let before = (veille ?? SharedStore.cachedVeille())?.articles.map(\.id)
             let v = try await SharedStore.veille(maxAge: 0, force: true)
             veille = v
-            WidgetCenter.shared.reloadAllTimelines()
+            if !background || v.articles.map(\.id) != before {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
             if notifyKeywords && !keywords.isEmpty {
                 await Notifier.shared.notify(v.articles.compactMap { a in keyword(for: a).map { (a, $0) } })
             }
@@ -169,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme == "https" || url.scheme == "http" {
+        for url in urls where KorbenAPI.isSafeHTTPS(url) {
             NSWorkspace.shared.open(url)
             // Article ouvert depuis le widget : il passe en « lu ».
             SharedStore.setRead(url.absoluteString, true)
@@ -544,7 +551,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard let link = (info["link"] as? String).flatMap(URL.init(string:)) else { return }
+        guard let link = (info["link"] as? String).flatMap(URL.init(string:)), KorbenAPI.isSafeHTTPS(link) else { return }
         let id = info["id"] as? String
         await MainActor.run {
             if let id { SharedStore.setRead(id, true) }
