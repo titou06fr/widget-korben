@@ -84,7 +84,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
   <key>CFBundleExecutable</key><string>KorbenVeille</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
   <key>CFBundleVersion</key><string>$BUILD_NUM</string>
   <key>CFBundleDevelopmentRegion</key><string>fr</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -111,7 +111,7 @@ cat > "$APPEX/Contents/Info.plist" <<EOF
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>1.1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
   <key>CFBundleVersion</key><string>$BUILD_NUM</string>
   <key>CFBundleDevelopmentRegion</key><string>fr</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
