@@ -22,7 +22,7 @@ APPEX="$APP/Contents/PlugIns/KorbenWidget.appex"
 
 rm -rf "$BUILD"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
-cp Resources/korben-logo.png Resources/korben-logo-mono.png Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp Resources/korben-logo.png Resources/korben-logo-mono.png Resources/menubar-avatar.png Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/korben-logo.png Resources/korben-logo-mono.png Resources/AppIcon.icns "$APPEX/Contents/Resources/"
 
 # Icône au format moderne (Assets.car) : la galerie des widgets ne lit que celui-ci.

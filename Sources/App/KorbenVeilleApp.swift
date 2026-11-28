@@ -322,10 +322,25 @@ struct KorbenVeilleApp: App {
         // Les liens reçus du widget ne doivent pas ouvrir de nouvelle fenêtre.
         .handlesExternalEvents(matching: [])
 
-        MenuBarExtra("Veille Korben", systemImage: "newspaper") {
+        MenuBarExtra {
             MenuBarContent(model: model)
+        } label: {
+            Image(nsImage: MenuBarIcon.image)
+                .accessibilityLabel("Veille Korben")
         }
     }
+}
+
+/// Icône de la barre des menus : la tête de l'avatar de Korben, détourée, en noir et blanc
+/// (Resources/menubar-avatar.png, créée par Tools/MakeMenuBarIcon.swift).
+enum MenuBarIcon {
+    static let image: NSImage = {
+        let img = Bundle.main.url(forResource: "menubar-avatar", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+            ?? NSImage(systemSymbolName: "newspaper", accessibilityDescription: "Veille Korben")!
+        img.size = NSSize(width: 18, height: 18)
+        img.isTemplate = false   // photo en niveaux de gris, pas une silhouette teintée par macOS
+        return img
+    }()
 }
 
 /// Menu de la barre des menus : derniers articles, fenêtre, rafraîchir, ouverture de session.
@@ -691,7 +706,7 @@ struct KeywordsPanel: View {
             Toggle("Ouvrir à l'ouverture de session", isOn: Binding(
                 get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
             Text(model.launchAtLogin
-                 ? "Le flux est vérifié toutes les 15 minutes, fenêtre fermée comprise : l'app reste dans la barre des menus (icône journal). Les alertes s'arrêtent seulement si vous la quittez."
+                 ? "Le flux est vérifié toutes les 15 minutes, fenêtre fermée comprise : l'app reste dans la barre des menus (icône tête de Korben). Les alertes s'arrêtent seulement si vous la quittez."
                  : "Le flux est vérifié toutes les 15 minutes tant que l'app tourne (fenêtre fermée, elle reste dans la barre des menus). ⚠︎ Si vous la quittez ou redémarrez le Mac, les alertes s'arrêtent : activez l'ouverture de session.")
                 .font(.caption).foregroundStyle(model.launchAtLogin ? .secondary : KorbenStyle.orange)
                 .fixedSize(horizontal: false, vertical: true)

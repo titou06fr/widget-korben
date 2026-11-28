@@ -42,7 +42,7 @@ L'app « Korben Veille » affiche la même veille avec les résumés et un bouto
 
 ## Barre des menus
 
-L'app a aussi une icône (journal) dans la barre des menus : les 8 derniers articles (★ mot-clé
+L'app a aussi une icône dans la barre des menus (la tête de Korben, en noir et blanc) : les 8 derniers articles (★ mot-clé
 surveillé, • non lu), **Ouvrir Veille Korben**, **Rafraîchir**, **Ouvrir à l'ouverture de session**
 et **Quitter**. Quand on ferme sa fenêtre, l'app quitte le Dock mais reste dans la barre des menus :
 la veille des mots-clés continue. Avec l'ouverture de session, elle démarre directement ainsi,
