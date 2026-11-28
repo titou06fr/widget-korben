@@ -109,7 +109,7 @@ sans réglages, supprimez le widget du bureau puis ajoutez-le à nouveau.
 
 Pour un Mac Apple Silicon (M1 et suivants) sous macOS 14 ou plus récent :
 
-1. Téléchargez `Korben-Veille-1.0.zip` dans les
+1. Téléchargez `Korben-Veille-1.1.zip` dans les
    [Releases](https://github.com/titou06fr/widget-korben/releases/latest) et ouvrez-le.
 2. Glissez **Korben Veille** dans le dossier **Applications**.
 3. Ouvrez l'app. macOS refuse la première fois, parce qu'elle n'est pas notarisée par Apple.
