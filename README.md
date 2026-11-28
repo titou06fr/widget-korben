@@ -57,6 +57,21 @@ macOS ne les propose que si le widget contient le fichier `Metadata.appintents`,
 `appintentsmetadataprocessor`, un outil fourni avec Xcode. Si vous mettez à jour depuis une version
 sans réglages, supprimez le widget du bureau puis ajoutez-le à nouveau.
 
+## Installer sans compiler
+
+Pour un Mac Apple Silicon (M1 et suivants) sous macOS 14 ou plus récent :
+
+1. Téléchargez `Korben-Veille-1.0.zip` dans les
+   [Releases](https://github.com/titou06fr/widget-korben/releases/latest) et ouvrez-le.
+2. Glissez **Korben Veille** dans le dossier **Applications**.
+3. Ouvrez l'app. macOS refuse la première fois, parce qu'elle n'est pas notarisée par Apple.
+   Allez dans **Réglages Système › Confidentialité et sécurité**, tout en bas, et cliquez sur
+   **Ouvrir quand même**, puis confirmez.
+4. Ajoutez le widget : clic droit sur le bureau › **Modifier les widgets**, cherchez « Korben ».
+
+L'app de la Release est signée en local (ad hoc), sans certificat de développeur : c'est la
+raison de l'avertissement. Pour l'éviter, construisez l'app vous-même (ci-dessous).
+
 ## Construire et installer
 
 ```bash
@@ -75,6 +90,8 @@ Le script n'utilise pas de projet Xcode, seulement `swiftc` et les outils d'Appl
 
 Signature : si un certificat « Apple Development » est présent (gratuit, Xcode › Réglages ›
 Comptes › Gérer les certificats), le script l'utilise ; sinon il signe en local (ad hoc).
+`SIGN=adhoc ./build.sh` force la signature locale, par exemple pour publier l'app : le
+certificat contient le nom et l'adresse e-mail de son propriétaire.
 Si le certificat est marqué non valide, ajoutez le certificat intermédiaire d'Apple
 « Worldwide Developer Relations - G3 » (apple.com/certificateauthority).
 

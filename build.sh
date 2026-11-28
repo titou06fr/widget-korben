@@ -138,8 +138,9 @@ EOF
 
 # Signature : certificat « Apple Development » s'il existe (gratuit avec un identifiant Apple
 # dans Xcode › Réglages › Comptes), sinon signature locale anonyme (ad hoc).
-# Sans team ID, macOS n'affiche pas l'icône dans la galerie des widgets.
-SIGN_ID="$(security find-identity -v -p codesigning | awk '/"Apple Development/ {print $2; exit}')"
+# SIGN=adhoc force la signature anonyme (version publique : le certificat contient nom et e-mail).
+SIGN_ID=""
+[[ "${SIGN:-}" == "adhoc" ]] || SIGN_ID="$(security find-identity -v -p codesigning | awk '/"Apple Development/ {print $2; exit}')"
 if [[ -n "$SIGN_ID" ]]; then
   echo "▸ Signature avec le certificat Apple Development"
 else
