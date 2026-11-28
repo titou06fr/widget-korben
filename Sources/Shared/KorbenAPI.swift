@@ -151,8 +151,7 @@ enum KorbenAPI {
         task.delegate = receiver
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                receiver.continuation = continuation
-                task.resume()
+                receiver.attach(continuation, task: task)
             }
         } onCancel: {
             task.cancel()
@@ -238,11 +237,30 @@ class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
 /// Réception d'un téléchargement par blocs, plafonnée à maxBytes.
 /// Délégué propre à la tâche : il hérite du refus des redirections hors https.
 /// URLSession appelle ces méthodes l'une après l'autre (file de délégué série).
+/// La fin de la requête peut toutefois précéder attach (annulation précoce) : continuation et
+/// résultat sont donc protégés par un verrou, et la continuation n'est reprise qu'une fois.
 final class LimitedDownload: HTTPSOnlyRedirects, URLSessionDataDelegate, @unchecked Sendable {
     private let maxBytes: Int
     private var data = Data()
     private var failure: Error?
-    var continuation: CheckedContinuation<Data, Error>?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var result: Result<Data, Error>?
+
+    /// Branche la continuation et lance la requête ; si la requête est déjà terminée
+    /// (annulée avant d'avoir démarré), la continuation est reprise aussitôt.
+    func attach(_ continuation: CheckedContinuation<Data, Error>, task: URLSessionDataTask) {
+        lock.lock()
+        if let result {
+            self.result = nil
+            lock.unlock()
+            continuation.resume(with: result)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+        task.resume()
+    }
 
     init(maxBytes: Int) { self.maxBytes = maxBytes }
 
@@ -269,9 +287,16 @@ final class LimitedDownload: HTTPSOnlyRedirects, URLSessionDataDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let e = failure ?? error { continuation?.resume(throwing: e) }
-        else { continuation?.resume(returning: data) }
+        let outcome: Result<Data, Error> = (failure ?? error).map { .failure($0) } ?? .success(data)
+        lock.lock()
+        guard let c = continuation else {
+            if result == nil { result = outcome }   // attach la reprendra
+            lock.unlock()
+            return
+        }
         continuation = nil
+        lock.unlock()
+        c.resume(with: outcome)
     }
 }
 
@@ -495,9 +520,12 @@ enum KorbenStyle {
     static func relative(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "" }
         if abs(now.timeIntervalSince(date)) < 60 { return "à l'instant" }
+        relativeLock.lock(); defer { relativeLock.unlock() }
         return relativeFormatter.localizedString(for: date, relativeTo: now)
     }
 
+    /// Le formateur est partagé : son accès est protégé (app, widget et tests sur plusieurs fils).
+    private static let relativeLock = NSLock()
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: "fr_FR")

@@ -32,6 +32,7 @@ struct RunTests {
         search()
         store()
         monochrome()
+        await cancellation()
         if args.contains("--reseau") { await network() }
 
         print("\n\(count - failures)/\(count) tests réussis")
@@ -184,6 +185,27 @@ struct RunTests {
     }
 
     // MARK: Réseau (facultatif)
+
+    // MARK: Annulation précoce
+
+    /// Tâche annulée avant même le début du téléchargement : download doit rendre la main
+    /// (sans réseau : la requête est annulée avant d'être lancée), jamais rester bloquée.
+    static func cancellation() async {
+        section("Annulation")
+        let start = Date()
+        let task = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await KorbenAPI.download(KorbenAPI.feedURL, maxBytes: 1000, accept: "*/*", timeout: 20)
+                return false
+            } catch { return true }
+        }
+        let watchdog = Task { try? await Task.sleep(for: .seconds(5)); task.cancel() }
+        let failed = await task.value
+        watchdog.cancel()
+        check("annulation avant le départ : erreur immédiate, pas de blocage",
+              failed && Date().timeIntervalSince(start) < 3, String(format: "%.2f s", Date().timeIntervalSince(start)))
+    }
 
     static func network() async {
         section("Réseau (--reseau)")
