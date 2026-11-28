@@ -5,32 +5,35 @@ struct VeilleEntry: TimelineEntry {
     let date: Date
     let veille: Veille
     let error: Bool
+    /// Filtre actif (« IA », « Korben »…), affiché dans l'en-tête ; nil = aucun.
+    var filterLabel: String? = nil
 }
 
-struct Provider: TimelineProvider {
+struct Provider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> VeilleEntry {
         VeilleEntry(date: Date(), veille: .sample, error: false)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (VeilleEntry) -> Void) {
-        if context.isPreview { return completion(placeholder(in: context)) }
-        Task {
-            let v = try? await KorbenAPI.fetchVeille()
-            completion(VeilleEntry(date: Date(), veille: v ?? .sample, error: v == nil))
-        }
+    func snapshot(for configuration: VeilleConfiguration, in context: Context) async -> VeilleEntry {
+        if context.isPreview { return placeholder(in: context) }
+        return await entry(for: configuration)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<VeilleEntry>) -> Void) {
-        Task {
-            let entry: VeilleEntry
-            do {
-                entry = VeilleEntry(date: Date(), veille: try await KorbenAPI.fetchVeille(), error: false)
-            } catch {
-                entry = VeilleEntry(date: Date(), veille: Veille(articles: [], news: [], fetchedAt: Date()), error: true)
-            }
-            // Rafraîchissement toutes les 30 min (15 min si erreur réseau).
-            let next = Date().addingTimeInterval(entry.error ? 15 * 60 : 30 * 60)
-            completion(Timeline(entries: [entry], policy: .after(next)))
+    func timeline(for configuration: VeilleConfiguration, in context: Context) async -> Timeline<VeilleEntry> {
+        let entry = await entry(for: configuration)
+        // Rafraîchissement toutes les 30 min (15 min si erreur réseau).
+        let next = Date().addingTimeInterval(entry.error ? 15 * 60 : 30 * 60)
+        return Timeline(entries: [entry], policy: .after(next))
+    }
+
+    private func entry(for configuration: VeilleConfiguration) async -> VeilleEntry {
+        do {
+            var v = try await KorbenAPI.fetchVeille()
+            v.articles = configuration.filter(v.articles)
+            return VeilleEntry(date: Date(), veille: v, error: false, filterLabel: configuration.label)
+        } catch {
+            return VeilleEntry(date: Date(), veille: Veille(articles: [], news: [], fetchedAt: Date()),
+                               error: true, filterLabel: configuration.label)
         }
     }
 }
@@ -116,11 +119,16 @@ struct ArticleRow: View {
 }
 
 struct EmptyState: View {
+    /// true : erreur réseau ; false : aucun article pour le filtre choisi.
+    var networkError = true
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(KorbenStyle.orange)
-            Text("Veille indisponible").font(.system(size: 12, weight: .semibold)).foregroundStyle(KorbenStyle.title)
-            Text("Nouvel essai dans 15 min").font(.system(size: 10)).foregroundStyle(KorbenStyle.meta)
+            Image(systemName: networkError ? "wifi.exclamationmark" : "line.3.horizontal.decrease.circle")
+                .foregroundStyle(KorbenStyle.orange)
+            Text(networkError ? "Veille indisponible" : "Aucun article récent")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(KorbenStyle.title)
+            Text(networkError ? "Nouvel essai dans 15 min" : "Modifiez le widget pour changer de filtre")
+                .font(.system(size: 10)).foregroundStyle(KorbenStyle.meta)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -143,7 +151,7 @@ struct SmallView: View {
                     .font(.system(size: 10)).foregroundStyle(KorbenStyle.meta)
                     .lineLimit(1)
             } else {
-                EmptyState()
+                EmptyState(networkError: entry.error)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -155,9 +163,9 @@ struct MediumView: View {
     let entry: VeilleEntry
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Header(label: "Derniers articles")
+            Header(label: entry.filterLabel ?? "Derniers articles")
             if entry.veille.articles.isEmpty {
-                EmptyState()
+                EmptyState(networkError: entry.error)
             } else {
                 ForEach(entry.veille.articles.prefix(3)) { ArticleRow(item: $0, lines: 1) }
             }
@@ -171,9 +179,9 @@ struct LargeView: View {
     var forceMonochrome = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Header(label: "L'actu tech & geek", logoHeight: 28, forceMonochrome: forceMonochrome)
+            Header(label: entry.filterLabel ?? "L'actu tech & geek", logoHeight: 28, forceMonochrome: forceMonochrome)
             if entry.veille.articles.isEmpty {
-                EmptyState()
+                EmptyState(networkError: entry.error)
             } else {
                 ForEach(entry.veille.articles.prefix(5)) { ArticleRow(item: $0, lines: 2) }
             }
@@ -205,11 +213,11 @@ struct KorbenWidgetView: View {
 
 struct KorbenWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "KorbenVeille", provider: Provider()) { entry in
+        AppIntentConfiguration(kind: "KorbenVeille", intent: VeilleConfiguration.self, provider: Provider()) { entry in
             KorbenWidgetView(entry: entry)
         }
         .configurationDisplayName("Veille Korben")
-        .description("Les derniers articles de Korben.info, avec leur auteur.")
+        .description("Les derniers articles de Korben.info. Modifiez le widget pour filtrer par rubrique ou par auteur.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

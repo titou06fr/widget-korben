@@ -1,6 +1,7 @@
 // Génère, à partir de Resources/korben-logo.svg :
 //  - Resources/korben-logo.png  (logo pour le widget et l'app)
 //  - Resources/AppIcon.icns     (icône : l'avatar sur fond orange)
+//  - Resources/AppIcon.icon     (même icône, format Icon Composer)
 import AppKit
 
 let res = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -66,6 +67,31 @@ for base in [16, 32, 128, 256, 512] {
         try data.write(to: iconset.appendingPathComponent(name))
     }
 }
+// Icône au format Icon Composer (Resources/AppIcon.icon) : fond orange + avatar en calque.
+// C'est le format que lit la galerie des widgets des macOS récents (compilé par actool, Xcode).
+let iconDir = res.appendingPathComponent("AppIcon.icon")
+try? FileManager.default.removeItem(at: iconDir)
+try FileManager.default.createDirectory(at: iconDir.appendingPathComponent("Assets"), withIntermediateDirectories: true)
+let layer = png(NSSize(width: 1024, height: 1024)) { rect in
+    let h = rect.height * 0.92, w = h * 312 / 364
+    avatar.draw(in: NSRect(x: rect.midX - w / 2, y: rect.minY - h * 0.06, width: w, height: h))
+}
+try layer.write(to: iconDir.appendingPathComponent("Assets/avatar.png"))
+let iconJSON = """
+{
+  "fill" : { "solid" : "srgb:0.95686,0.48235,0.12549,1.00000" },
+  "groups" : [
+    {
+      "layers" : [ { "image-name" : "avatar.png", "name" : "avatar" } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
+"""
+try iconJSON.write(to: iconDir.appendingPathComponent("icon.json"), atomically: true, encoding: .utf8)
+
 let p = Process()
 p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 p.arguments = ["-c", "icns", iconset.path, "-o", res.appendingPathComponent("AppIcon.icns").path]

@@ -8,8 +8,8 @@ flux RSS complet (`https://korben.info/feedfull`), avec l'auteur de chaque artic
 fond bleu nuit, cartes ardoise, orange Korben, petits titres en capitales.
 
 - **Petit** : l'article à la une.
-- **Moyen** : les 3 derniers articles Korben.
-- **Grand** : les 5 derniers articles Korben.
+- **Moyen** : les 3 derniers articles.
+- **Grand** : les 5 derniers articles.
 
 Le flux complet contient les articles et les brèves ; le flux `/feed` ne contient que les articles.
 Le logo vient de `Resources/korben-logo.svg` ; `Tools/MakeAssets.swift` en tire
@@ -41,25 +41,55 @@ Les rubriques viennent des balises `<category>` du flux RSS. Le flux mélange le
 site (`cybersecurite/malwares-menaces`) et des mots-clés libres (« GTA 6 ») : seules les rubriques
 principales sont gardées. Un article peut en avoir plusieurs et apparaît alors dans chacune.
 
-Le widget, lui, n'a pas ces filtres : un widget réglable (clic droit › Modifier le widget)
-demande les App Intents, dont les métadonnées ne sont produites que par Xcode.
+## Filtrer le widget
+
+Clic droit sur le widget › **Modifier « Veille Korben »** :
+
+- **Rubrique** : toutes, ou l'une des 17 rubriques (IA, Cybersécurité, Linux & open source…).
+- **Auteur** : tous, Korben ou Vincent Lautier.
+
+Le filtre actif remplace le titre de l'en-tête (« IA », « IA · Korben »…). Le flux ne couvre que
+les deux derniers jours environ : si aucun article ne correspond, le widget l'indique.
+Chaque widget posé sur le bureau garde ses propres réglages : on peut en mettre un par rubrique.
+
+Ces réglages reposent sur les App Intents (`Sources/Widget/VeilleConfiguration.swift`).
+macOS ne les propose que si le widget contient le fichier `Metadata.appintents`, produit par
+`appintentsmetadataprocessor`, un outil fourni avec Xcode. Si vous mettez à jour depuis une version
+sans réglages, supprimez le widget du bureau puis ajoutez-le à nouveau.
 
 ## Construire et installer
-
-Aucun Xcode n'est nécessaire, les outils en ligne de commande d'Apple suffisent :
 
 ```bash
 ./build.sh --install
 ```
 
-L'app est installée dans `~/Applications/Korben Veille.app`, signée en local (ad hoc).
+L'app est installée dans `/Applications/Korben Veille.app`.
 Ensuite : clic droit sur le bureau › **Modifier les widgets**, cherchez « Korben ».
+
+Le script n'utilise pas de projet Xcode, seulement `swiftc` et les outils d'Apple :
+
+- **Avec Xcode** (gratuit, il peut être installé sur un disque externe puis choisi avec
+  `sudo xcode-select -s /chemin/vers/Xcode.app`) : widget réglable et icône au format moderne.
+- **Avec les seuls outils en ligne de commande** (`xcode-select --install`) : le widget
+  fonctionne, mais sans réglages.
+
+Signature : si un certificat « Apple Development » est présent (gratuit, Xcode › Réglages ›
+Comptes › Gérer les certificats), le script l'utilise ; sinon il signe en local (ad hoc).
+Si le certificat est marqué non valide, ajoutez le certificat intermédiaire d'Apple
+« Worldwide Developer Relations - G3 » (apple.com/certificateauthority).
+
+Limite connue : dans la galerie des widgets, Korben Veille s'affiche avec l'icône générique,
+alors que l'icône est correcte dans le Dock et le Finder. Les apps tierces qui y ont leur icône
+sont distribuées par l'App Store ou notarisées (compte développeur payant).
 
 ## Fichiers
 
 - `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques), modèle, couleurs et logo.
 - `Sources/Widget/KorbenWidget.swift` : widget (3 tailles).
+- `Sources/Widget/VeilleConfiguration.swift` : réglages du widget (rubrique, auteur).
 - `Sources/App/KorbenVeilleApp.swift` : app hôte (liste complète, menus Rubrique, Auteur et Tri).
+- `Resources/AppIcon.icon` : icône au format Icon Composer, générée par `Tools/MakeAssets.swift`.
+- `Resources/Assets.xcassets` : la même icône en catalogue classique (tirée de `AppIcon.icns`).
 - `Tools/RenderPreviews.swift` : génère les aperçus PNG dans `Apercus/`.
 - `Tools/MakeShowcase.swift` : assemble ces aperçus en `Apercus/vitrine.png`.
 
