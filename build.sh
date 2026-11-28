@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "${0:A:h}"
 
-VERSION="1.2"   # version affichée de l'app et du widget
+VERSION="1.2.1"   # version affichée de l'app et du widget
 APP_NAME="Korben Veille"
 APP_ID="local.korbenveille.app"
 WIDGET_ID="$APP_ID.widget"
