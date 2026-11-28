@@ -48,6 +48,15 @@ et **Quitter**. Quand on ferme sa fenêtre, l'app quitte le Dock mais reste dans
 la veille des mots-clés continue. Avec l'ouverture de session, elle démarre directement ainsi,
 sans fenêtre, à chaque démarrage du Mac.
 
+## Mises à jour
+
+Au lancement, puis une fois par jour, l'app demande à GitHub quelle est la dernière version publiée
+(une seule requête à `api.github.com`, sans aucune donnée personnelle). Si elle est plus récente,
+un bandeau apparaît dans la fenêtre, une ligne **Nouvelle version disponible…** en tête du menu de la
+barre des menus, et une notification si elles sont autorisées. Le bouton **Télécharger** ouvre la
+page de la version : rien n'est installé automatiquement, il suffit de remplacer l'app dans
+Applications. La vérification se coupe dans le menu de la barre des menus (**Vérifier les mises à jour**).
+
 ## Trier et filtrer dans l'app
 
 <img src="Apercus/app.png" alt="L'app Korben Veille : onglets, recherche, menus Rubrique, Auteur et Tri, cartes avec image et étiquettes" width="800">

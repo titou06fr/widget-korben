@@ -67,11 +67,49 @@ final class VeilleModel: ObservableObject {
     private init() {
         // Tant que l'app tourne (fenêtre ouverte ou non : elle reste dans la barre des menus),
         // le flux est relu toutes les 15 minutes, pour les notifications des mots-clés.
+        // Les mises à jour sont vérifiées au lancement, puis une fois par jour.
         Task { [weak self] in
+            await self?.checkForUpdates()
             while true {
                 try? await Task.sleep(for: .seconds(15 * 60))
                 await self?.load(background: true)
+                await self?.checkForUpdates()
             }
+        }
+    }
+
+    // MARK: Mises à jour
+
+    /// Version plus récente publiée sur GitHub (nil si l'app est à jour ou si la vérification est coupée).
+    @Published var update: AvailableUpdate?
+    @Published var checkUpdates: Bool = UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(checkUpdates, forKey: "checkUpdates")
+            if checkUpdates { lastUpdateCheck = nil; Task { await checkForUpdates() } } else { update = nil }
+        }
+    }
+    /// Version dont l'utilisateur a fermé le bandeau (le menu continue de la proposer).
+    @Published var dismissedUpdate: String? = UserDefaults.standard.string(forKey: "dismissedUpdate") {
+        didSet { UserDefaults.standard.set(dismissedUpdate, forKey: "dismissedUpdate") }
+    }
+    var showUpdateBanner: Bool { update.map { $0.version != dismissedUpdate } ?? false }
+    private var lastUpdateCheck: Date?
+
+    /// Demande à GitHub la dernière Release (au plus une fois par jour ; nouvel essai
+    /// une heure plus tard en cas d'échec). Une notification par nouvelle version.
+    func checkForUpdates() async {
+        guard checkUpdates, let installed = Updates.installedVersion else { return }
+        if let last = lastUpdateCheck, Date().timeIntervalSince(last) < 24 * 3600 { return }
+        lastUpdateCheck = Date()
+        do {
+            update = try await Updates.check(installed: installed)
+        } catch {
+            lastUpdateCheck = Date().addingTimeInterval(-23 * 3600)
+            return
+        }
+        if let u = update, UserDefaults.standard.string(forKey: "notifiedUpdate") != u.version {
+            UserDefaults.standard.set(u.version, forKey: "notifiedUpdate")
+            await Notifier.shared.notifyUpdate(u)
         }
     }
 
@@ -297,6 +335,10 @@ struct MenuBarContent: View {
 
     var body: some View {
         let items = model.latest
+        if let u = model.update {
+            Button("⬆︎ Nouvelle version \(u.version) disponible…") { NSWorkspace.shared.open(u.page) }
+            Divider()
+        }
         if items.isEmpty {
             Text("Aucun article chargé")
         } else {
@@ -323,6 +365,7 @@ struct MenuBarContent: View {
             .keyboardShortcut("r")
         Toggle("Ouvrir à l'ouverture de session", isOn: Binding(
             get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+        Toggle("Vérifier les mises à jour", isOn: $model.checkUpdates)
         Divider()
         Button("Quitter Korben Veille") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -358,6 +401,8 @@ struct ContentView: View {
                     .disabled(loading)
                 }
                 SectionLabel(text: "L'actu tech & geek de Korben")
+
+                if model.showUpdateBanner, let u = model.update { updateBanner(u) }
 
                 if veille != nil {
                     HStack(spacing: 12) {
@@ -419,6 +464,32 @@ struct ContentView: View {
             model.reloadShared()
         }
         .onChange(of: model.keywords.isEmpty) { _, empty in if empty && model.vue == .motsCles { model.vue = .tout } }
+    }
+
+    /// Bandeau « nouvelle version » : ouvre la page de la Release, ou se ferme pour cette version.
+    private func updateBanner(_ u: AvailableUpdate) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill").font(.title3).foregroundStyle(KorbenStyle.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Korben Veille \(u.version) est disponible").font(.callout.weight(.semibold))
+                    .foregroundStyle(KorbenStyle.title)
+                Text("Vous avez la \(Updates.installedVersion ?? "?"). Téléchargez la nouvelle version, puis remplacez l'app dans Applications.")
+                    .font(.caption).foregroundStyle(KorbenStyle.meta)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Télécharger") { NSWorkspace.shared.open(u.page) }
+                .buttonStyle(.borderedProminent).tint(KorbenStyle.orangeDark)
+            Button { model.dismissedUpdate = u.version } label: {
+                Image(systemName: "xmark").foregroundStyle(KorbenStyle.meta)
+            }
+            .buttonStyle(.plain)
+            .help("Masquer pour cette version (le menu de la barre des menus la propose toujours)")
+        }
+        .padding(12)
+        .background(KorbenStyle.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(KorbenStyle.orange.opacity(0.6), lineWidth: 1))
     }
 
     /// Champ de recherche (titres et résumés).
@@ -684,6 +755,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             c.userInfo = ["link": item.link.absoluteString, "id": item.id]
             try? await center.add(UNNotificationRequest(identifier: item.id, content: c, trigger: nil))
         }
+    }
+
+    /// Nouvelle version publiée : un clic ouvre la page de téléchargement.
+    func notifyUpdate(_ u: AvailableUpdate) async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "Korben Veille \(u.version) est disponible"
+        c.body = "Cliquez pour ouvrir la page de téléchargement."
+        c.userInfo = ["link": u.page.absoluteString]
+        try? await center.add(UNNotificationRequest(identifier: "update-\(u.version)", content: c, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async

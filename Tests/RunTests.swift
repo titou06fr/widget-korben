@@ -32,6 +32,7 @@ struct RunTests {
         search()
         store()
         monochrome()
+        updates()
         await cancellation()
         if args.contains("--reseau") { await network() }
 
@@ -184,8 +185,6 @@ struct RunTests {
         check("l'opacité suit la luminosité", alphaLight > alphaDark && alphaDark > 0, "\(alphaDark) / \(alphaLight)")
     }
 
-    // MARK: Réseau (facultatif)
-
     // MARK: Annulation précoce
 
     /// Tâche annulée avant même le début du téléchargement : download doit rendre la main
@@ -207,6 +206,30 @@ struct RunTests {
               failed && Date().timeIntervalSince(start) < 3, String(format: "%.2f s", Date().timeIntervalSince(start)))
     }
 
+    // MARK: Mises à jour
+
+    static func updates() {
+        section("Mises à jour")
+        check("1.2.2 > 1.2.1", Updates.isNewer("1.2.2", than: "1.2.1"))
+        check("1.10 > 1.9 (numérique, pas alphabétique)", Updates.isNewer("1.10", than: "1.9"))
+        check("v1.3 > 1.2.1 (préfixe v)", Updates.isNewer("v1.3", than: "1.2.1"))
+        check("1.2 = 1.2.0 : pas de mise à jour", !Updates.isNewer("1.2.0", than: "1.2") && !Updates.isNewer("1.2", than: "1.2.0"))
+        check("version plus ancienne ignorée", !Updates.isNewer("1.1", than: "1.2.1"))
+        check("numéro illisible ignoré", !Updates.isNewer("1.3-beta", than: "1.2") && !Updates.isNewer("", than: "1.2"))
+
+        func json(_ s: String) -> AvailableUpdate? { Updates.parse(Data(s.utf8)) }
+        let ok = json(#"{"tag_name":"v1.3","html_url":"https://github.com/titou06fr/widget-korben/releases/tag/v1.3"}"#)
+        check("Release lue", ok?.version == "1.3" && ok?.page.absoluteString == "https://github.com/titou06fr/widget-korben/releases/tag/v1.3")
+        let foreign = json(#"{"tag_name":"v1.3","html_url":"https://exemple.com/piege"}"#)
+        check("lien hors du dépôt remplacé par la page des Releases", foreign?.page == Updates.releasesPage)
+        let http = json(#"{"tag_name":"v1.3","html_url":"http://github.com/titou06fr/widget-korben/releases/tag/v1.3"}"#)
+        check("lien http remplacé par la page des Releases", http?.page == Updates.releasesPage)
+        check("préversion ignorée", json(#"{"tag_name":"v2.0","prerelease":true}"#) == nil)
+        check("réponse invalide ignorée", json(#"{"message":"Not Found"}"#) == nil && json("pas du json") == nil)
+    }
+
+    // MARK: Réseau (facultatif)
+
     static func network() async {
         section("Réseau (--reseau)")
         do {
@@ -225,5 +248,9 @@ struct RunTests {
             check("vrai flux : images https", v.articles.contains { $0.imageURL != nil }
                   && v.articles.allSatisfy { $0.imageURL.map(KorbenAPI.isSafeHTTPS) ?? true })
         } catch { check("vrai flux lisible", false, "\(error)") }
+        do {
+            let u = try await Updates.latest()
+            check("dernière Release GitHub : \(u.version)", !u.version.isEmpty && u.page.host == "github.com")
+        } catch { check("dernière Release GitHub lisible", false, "\(error)") }
     }
 }
