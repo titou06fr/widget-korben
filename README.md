@@ -42,6 +42,8 @@ L'app « Korben Veille » affiche la même veille avec les résumés et un bouto
 
 ## Trier et filtrer dans l'app
 
+<img src="Apercus/app.png" alt="L'app Korben Veille : onglets, recherche, menus Rubrique, Auteur et Tri, cartes avec image et étiquettes" width="800">
+
 L'app affiche tout le flux (une soixantaine d'articles). Trois menus au-dessus de la liste :
 
 - **Rubrique** : Business, IA, Cybersécurité, Linux & open source, Vie privée, Jeux vidéo,
