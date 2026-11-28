@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Flux de test écrit à la main (même structure que korben.info/feedfull, contenu fictif). -->
+<!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:mobile="https://korben.info/ns/mobile/v1" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+<title>Flux de test</title>
+
+<item>
+  <title>Un Raspberry Pi qui pilote l&#8217;IA du salon &amp; de la cuisine</title>
+  <link>https://korben.info/raspberry-ia-salon?utm_source=rss</link>
+  <guid>https://korben.info/raspberry-ia-salon</guid>
+  <pubDate>Sat, 28 Nov 2026 10:00:00 +0100</pubDate>
+  <dc:creator>Korben ✨</dc:creator>
+  <description><![CDATA[<p>Un petit <b>montage</b> pour l&#x2019;électronique.</p>]]></description>
+  <category>hardware-diy/raspberry-pi</category>
+  <category>intelligence-artificielle/assistants</category>
+  <category>Raspberry Pi 5</category>
+  <media:content url="http://korben.info/raspberry-ia-salon/img-http.jpg" medium="image" type="image/jpeg"/>
+  <media:content url="https://korben.info/raspberry-ia-salon/img.jpg" medium="image" type="image/jpeg"/>
+</item>
+
+<item>
+  <title>Les réseaux sociaux face à la régulation</title>
+  <guid>https://korben.info/reseaux-sociaux-regulation</guid>
+  <pubDate>Sat, 28 Nov 2026 09:00:00 +0100</pubDate>
+  <dc:creator>Vincent Lautier</dc:creator>
+  <description>Une brève sur le social et la loi.</description>
+  <category>actualites-business/legislation</category>
+  <category>reseaux-internet</category>
+  <mobile:cover url="https://korben.info/x/cover.jpg" preview="https://korben.info/x/cover-preview.webp"/>
+  <media:content url="https://korben.info/x/cover.jpg" medium="image"/>
+</item>
+
+<item>
+  <title>Linux sur un vieux Mac &amp;amp;#60;b&amp;amp;#62;</title>
+  <guid>https://korben.info/linux-vieux-mac</guid>
+  <pubDate>Fri, 27 Nov 2026 18:00:00 +0100</pubDate>
+  <dc:creator>Une Nouvelle Plume</dc:creator>
+  <description>Ubuntu, Debian ou Fedora ?</description>
+  <category>linux-open-source/distributions</category>
+  <category>apple-mobile</category>
+</item>
+
+<item>
+  <title>Article avec entité externe &xxe;</title>
+  <guid>https://korben.info/xxe</guid>
+  <pubDate>Fri, 27 Nov 2026 17:00:00 +0100</pubDate>
+</item>
+
+<item>
+  <title>Lien piégé</title>
+  <guid>http-autre://korben.info/piege</guid>
+  <link>javascript:alert(1)</link>
+</item>
+
+<item>
+  <title>Lien http</title>
+  <guid>http://korben.info/en-clair</guid>
+</item>
+
+<item>
+  <title></title>
+  <guid>https://korben.info/sans-titre</guid>
+</item>
+</channel>
+</rss>

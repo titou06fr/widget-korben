@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 import WidgetKit
@@ -43,9 +44,24 @@ final class VeilleModel: ObservableObject {
         }
     }
 
+    /// Ouverture automatique à l'ouverture de session (élément de connexion macOS).
+    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+
+    func setLaunchAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            // Refus éventuel (Réglages Système › Général › Ouverture) : on affiche l'état réel.
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// Derniers articles pour le menu de la barre des menus (flux en mémoire, sinon le cache).
+    var latest: [VeilleItem] { Array((veille ?? SharedStore.cachedVeille())?.articles.prefix(8) ?? []) }
+
     private init() {
-        // Tant que l'app tourne (même fenêtre fermée), le flux est relu toutes les 15 minutes,
-        // pour les notifications des mots-clés.
+        // Tant que l'app tourne (fenêtre ouverte ou non : elle reste dans la barre des menus),
+        // le flux est relu toutes les 15 minutes, pour les notifications des mots-clés.
         Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .seconds(15 * 60))
@@ -167,13 +183,45 @@ final class VeilleModel: ObservableObject {
 /// Sur macOS, un clic sur un lien du widget est envoyé à l'app hôte, pas au navigateur.
 /// On le renvoie aussitôt au navigateur par défaut, et si l'app vient d'être lancée
 /// uniquement pour ce clic, elle se referme sans laisser de fenêtre.
+///
+/// Fenêtre fermée, l'app quitte le Dock mais reste dans la barre des menus (veille des
+/// mots-clés). Lancée à l'ouverture de session, elle démarre directement ainsi, sans fenêtre.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchDate = Date()
+    static let windowTitle = "Veille Korben"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = Notifier.shared
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            let closing = note.object as? NSWindow
+            MainActor.assumeIsolated { Self.mainWindowWillClose(closing) }
+        }
+        if Self.launchedAtLogin {
+            DispatchQueue.main.async {
+                NSApp.windows.filter { $0.title == Self.windowTitle }.forEach { $0.close() }
+                NSApp.setActivationPolicy(.accessory)
+            }
+            Task { await VeilleModel.shared.load(background: true) }
+        }
     }
+
+    /// Lancement par l'ouverture de session (événement « ouvrir » marqué élément de connexion).
+    private static var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.eventID == kAEOpenApplication &&
+            event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    /// Dernière fenêtre principale fermée : l'app quitte le Dock et reste dans la barre des menus.
+    private static func mainWindowWillClose(_ closing: NSWindow?) {
+        guard closing?.title == windowTitle else { return }
+        let others = NSApp.windows.filter { $0 !== closing && $0.title == windowTitle && $0.isVisible }
+        if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Clic sur l'icône du Dock sans fenêtre ouverte.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where KorbenAPI.isSafeHTTPS(url) {
@@ -192,15 +240,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct KorbenVeilleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    let model = VeilleModel.shared
+    @ObservedObject var model = VeilleModel.shared
     var body: some Scene {
-        WindowGroup("Veille Korben") {
+        WindowGroup(AppDelegate.windowTitle, id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 500, minHeight: 560)
         }
         .windowResizability(.contentSize)
         // Les liens reçus du widget ne doivent pas ouvrir de nouvelle fenêtre.
         .handlesExternalEvents(matching: [])
+
+        MenuBarExtra("Veille Korben", systemImage: "newspaper") {
+            MenuBarContent(model: model)
+        }
+    }
+}
+
+/// Menu de la barre des menus : derniers articles, fenêtre, rafraîchir, ouverture de session.
+struct MenuBarContent: View {
+    @ObservedObject var model: VeilleModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let items = model.latest
+        if items.isEmpty {
+            Text("Aucun article chargé")
+        } else {
+            Section("Derniers articles") {
+                ForEach(items) { item in
+                    let read = model.readIDs.contains(item.id)
+                    let mark = model.keyword(for: item) != nil ? "★ " : (read ? "" : "• ")
+                    Button(mark + String(item.title.prefix(70))) { model.open(item) }
+                }
+            }
+        }
+        Divider()
+        Button("Ouvrir Veille Korben") {
+            NSApp.setActivationPolicy(.regular)
+            if let w = NSApp.windows.first(where: { $0.title == AppDelegate.windowTitle }) {
+                w.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: "main")
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .keyboardShortcut("o")
+        Button("Rafraîchir") { Task { await model.load() } }
+            .keyboardShortcut("r")
+        Toggle("Ouvrir à l'ouverture de session", isOn: Binding(
+            get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+        Divider()
+        Button("Quitter Korben Veille") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 
@@ -485,8 +576,12 @@ struct KeywordsPanel: View {
             }
             Divider()
             Toggle("Me prévenir par une notification", isOn: $model.notifyKeywords)
-            Text("Tant que l'app est ouverte (sa fenêtre peut être fermée), le flux est vérifié toutes les 15 minutes.")
-                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Ouvrir à l'ouverture de session", isOn: Binding(
+                get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+            Text(model.launchAtLogin
+                 ? "Le flux est vérifié toutes les 15 minutes, fenêtre fermée comprise : l'app reste dans la barre des menus (icône journal). Les alertes s'arrêtent seulement si vous la quittez."
+                 : "Le flux est vérifié toutes les 15 minutes tant que l'app tourne (fenêtre fermée, elle reste dans la barre des menus). ⚠︎ Si vous la quittez ou redémarrez le Mac, les alertes s'arrêtent : activez l'ouverture de session.")
+                .font(.caption).foregroundStyle(model.launchAtLogin ? .secondary : KorbenStyle.orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)

@@ -40,6 +40,14 @@ Quand macOS estompe les widgets du bureau, le logo passe en version monochrome d
 (`korben-logo-mono.png`) pour rester lisible. Le widget se met à jour toutes les 30 minutes par défaut (réglable ; 15 minutes après une erreur réseau).
 L'app « Korben Veille » affiche la même veille avec les résumés et un bouton Rafraîchir.
 
+## Barre des menus
+
+L'app a aussi une icône (journal) dans la barre des menus : les 8 derniers articles (★ mot-clé
+surveillé, • non lu), **Ouvrir Veille Korben**, **Rafraîchir**, **Ouvrir à l'ouverture de session**
+et **Quitter**. Quand on ferme sa fenêtre, l'app quitte le Dock mais reste dans la barre des menus :
+la veille des mots-clés continue. Avec l'ouverture de session, elle démarre directement ainsi,
+sans fenêtre, à chaque démarrage du Mac.
+
 ## Trier et filtrer dans l'app
 
 <img src="Apercus/app.png" alt="L'app Korben Veille : onglets, recherche, menus Rubrique, Auteur et Tri, cartes avec image et étiquettes" width="800">
@@ -72,8 +80,9 @@ L'onglet **★ Mots-clés** les regroupe.
 
 L'option **Me prévenir par une notification** envoie une notification pour chaque nouvel article
 concerné ; un clic dessus ouvre l'article. Le widget ne peut pas envoyer de notification :
-c'est l'app qui vérifie le flux toutes les 15 minutes, tant qu'elle est ouverte (sa fenêtre
-peut être fermée).
+c'est l'app qui vérifie le flux toutes les 15 minutes, depuis la barre des menus. Cochez
+**Ouvrir à l'ouverture de session** pour que la veille reprenne après un redémarrage ; sinon le
+panneau Mots-clés prévient que les alertes s'arrêtent dès que l'app est quittée.
 
 ## À lire plus tard
 
@@ -83,8 +92,11 @@ Un second clic sur le marque-page retire l'article de la liste.
 
 L'app et le widget sont isolés chacun dans leur bac à sable. Pour partager cette liste, `build.sh`
 leur donne accès à un même dossier, `~/Library/Application Support/Korben Veille/`
-(exception de bac à sable, possible hors App Store). Il contient aussi le dernier flux reçu et les
-vignettes réduites : les flèches et les marque-pages du widget ne retéléchargent rien.
+(exception de bac à sable, possible hors App Store, là où les App Groups demandent un compte
+développeur payant). Il contient aussi le dernier flux reçu et les vignettes réduites : les flèches
+et les marque-pages du widget ne retéléchargent rien. Chaque fichier est écrit de façon atomique,
+et les modifications passent par un verrou commun (`flock`) : si l'app et le widget écrivent au
+même instant, aucune modification n'est perdue.
 
 Les rubriques viennent des balises `<category>` du flux RSS. Le flux mélange les rubriques du
 site (`cybersecurite/malwares-menaces`) et des mots-clés libres (« GTA 6 ») : seules les rubriques
@@ -94,13 +106,16 @@ principales sont gardées. Un article peut en avoir plusieurs et apparaît alors
 
 Clic droit sur le widget › **Modifier « Veille Korben »** :
 
-- **Rubrique** : toutes, ou l'une des 17 rubriques (IA, Cybersécurité, Linux & open source…).
-- **Auteur** : tous, Korben ou Vincent Lautier.
+- **Rubrique** : toutes, ou l'une des rubriques du site (IA, Cybersécurité, Linux & open source…).
+- **Auteur** : tous, ou l'un des auteurs du flux (Korben, Vincent Lautier…).
 - **Actualisation** : toutes les 15 minutes, 30 minutes ou toutes les heures.
 
 Le filtre actif remplace le titre de l'en-tête (« IA », « IA · Korben »…). Le flux ne couvre que
 les deux derniers jours environ : si aucun article ne correspond, le widget l'indique.
 Chaque widget posé sur le bureau garde ses propres réglages : on peut en mettre un par rubrique.
+
+Les listes de rubriques et d'auteurs sont construites à partir du dernier flux reçu (`AppEntity`
+et `EntityQuery`) : un nouvel auteur ou une nouvelle rubrique apparaît sans recompiler.
 
 Ces réglages reposent sur les App Intents (`Sources/Widget/VeilleConfiguration.swift`).
 macOS ne les propose que si le widget contient le fichier `Metadata.appintents`, produit par
@@ -166,6 +181,19 @@ Pour ménager ce budget, le flux n'est téléchargé qu'une fois pour tous les w
 les flèches et marque-pages ne retéléchargent rien, et l'app ne recharge les widgets en arrière-plan
 que si le flux a changé.
 
+## Tests
+
+```bash
+./test.sh            # hors ligne : flux d'exemple, sécurité, mots-clés, recherche, stockage
+./test.sh --reseau   # + vrai flux de korben.info, redirections, limites de taille
+```
+
+Les tests lisent `Tests/Fixtures/flux-exemple.xml`, un flux écrit à la main avec des cas
+piégés (entité externe, liens non https, entités HTML, images http et https, nouvel auteur).
+Le stockage partagé est testé dans un dossier temporaire, avec 200 écritures simultanées.
+Sur GitHub, le workflow **Tests** les lance à chaque envoi, puis construit l'app ; il relit aussi
+le vrai flux chaque lundi, pour repérer un changement de format du site.
+
 ## Fichiers
 
 - `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques, image), vignettes, couleurs et logo.
@@ -175,6 +203,7 @@ que si le flux a changé.
 - `Sources/App/KorbenVeilleApp.swift` : app hôte (liste, recherche, menus, À lire plus tard, mots-clés et notifications).
 - `Resources/AppIcon.icon` : icône au format Icon Composer, générée par `Tools/MakeAssets.swift`.
 - `Resources/Assets.xcassets` : la même icône en catalogue classique (tirée de `AppIcon.icns`).
+- `Tests/RunTests.swift`, `Tests/Fixtures/`, `test.sh` : tests ; `.github/workflows/tests.yml` : CI.
 - `Tools/RenderPreviews.swift` : génère les aperçus PNG dans `Apercus/`.
 - `Tools/MakeShowcase.swift` : assemble ces aperçus en `Apercus/vitrine.png`.
 
@@ -184,3 +213,8 @@ Projet personnel non officiel, fait par un lecteur de [korben.info](https://korb
 Le logo et l'avatar (`Resources/korben-logo.svg` et les images qui en sont tirées) appartiennent à
 Korben.info. Les articles affichés viennent du [flux RSS public](https://korben.info/feedfull) du site.
 Si Korben le demande, le projet sera retiré.
+
+## Licence
+
+Le code est sous licence [MIT](LICENSE). Le logo et l'avatar de Korben, et les images qui en sont
+tirées (icône comprise), en sont exclus : ils appartiennent à Korben.info.

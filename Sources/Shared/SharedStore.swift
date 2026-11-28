@@ -7,15 +7,36 @@ import UniformTypeIdentifiers
 /// (exception « home-relative-path »). On y garde :
 /// - veille.json : le dernier flux reçu (les flèches ‹ › et les marque-pages ne le retéléchargent pas) ;
 /// - plus-tard.json : les articles « À lire plus tard » ;
+/// - lus.json, mots-cles.json : articles lus, mots-clés surveillés ;
 /// - images/ : les vignettes déjà réduites.
+///
+/// Concurrence : chaque fichier est écrit de façon atomique (jamais à moitié), et les
+/// modifications « lire, changer, réécrire » passent par un verrou (flock) commun à l'app
+/// et au widget, pour qu'aucune ne s'écrase si les deux écrivent au même moment.
 enum SharedStore {
     /// Dossier personnel réel (dans le bac à sable, NSHomeDirectory() pointe vers le conteneur).
+    /// KORBEN_STORE_DIR le remplace (tests).
     static let base: URL = {
+        if let dir = ProcessInfo.processInfo.environment["KORBEN_STORE_DIR"] {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url.appendingPathComponent("images"), withIntermediateDirectories: true)
+            return url
+        }
         let home = getpwuid(getuid()).flatMap { String(validatingUTF8: $0.pointee.pw_dir) } ?? NSHomeDirectory()
         let url = URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Korben Veille", isDirectory: true)
         try? FileManager.default.createDirectory(at: url.appendingPathComponent("images"), withIntermediateDirectories: true)
         return url
     }()
+
+    /// Exécute body sous un verrou exclusif partagé entre processus (fichier .verrou).
+    /// flock porte sur chaque ouverture du fichier : il protège aussi entre deux fils d'un même processus.
+    @discardableResult
+    static func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        let fd = open(base.appendingPathComponent(".verrou").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+        return try body()
+    }
 
     private static var veilleFile: URL { base.appendingPathComponent("veille.json") }
     private static var savedFile: URL { base.appendingPathComponent("plus-tard.json") }
@@ -43,7 +64,9 @@ enum SharedStore {
     }
 
     static func save(_ veille: Veille) {
-        if let data = try? JSONEncoder().encode(veille) { try? data.write(to: veilleFile, options: .atomic) }
+        withLock {
+            if let data = try? JSONEncoder().encode(veille) { try? data.write(to: veilleFile, options: .atomic) }
+        }
         pruneImages()
     }
 
@@ -64,6 +87,10 @@ enum SharedStore {
     /// Ajoute l'article à la liste, ou l'en retire s'il y est déjà. Renvoie true s'il y est désormais.
     @discardableResult
     static func toggleSaved(_ item: VeilleItem) -> Bool {
+        withLock { toggleSavedUnlocked(item) }
+    }
+
+    private static func toggleSavedUnlocked(_ item: VeilleItem) -> Bool {
         var items = saved()
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             items.remove(at: i)
@@ -77,9 +104,11 @@ enum SharedStore {
 
     /// Version pour le widget : retrouve l'article par son id (flux en cache ou liste existante).
     static func toggleSaved(id: String) {
-        if let item = saved().first(where: { $0.id == id })
-            ?? cachedVeille()?.articles.first(where: { $0.id == id }) {
-            toggleSaved(item)
+        withLock {
+            if let item = saved().first(where: { $0.id == id })
+                ?? cachedVeille()?.articles.first(where: { $0.id == id }) {
+                _ = toggleSavedUnlocked(item)
+            }
         }
     }
 
@@ -93,6 +122,10 @@ enum SharedStore {
     }
 
     static func setRead(_ id: String, _ read: Bool) {
+        withLock { setReadUnlocked(id, read) }
+    }
+
+    private static func setReadUnlocked(_ id: String, _ read: Bool) {
         // Liste ordonnée (plus récent à la fin), limitée aux 1 000 derniers.
         var ids = ((try? Data(contentsOf: readFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
         ids.removeAll { $0 == id }
@@ -111,7 +144,9 @@ enum SharedStore {
     }
 
     static func setKeywords(_ words: [String]) {
-        if let data = try? JSONEncoder().encode(words) { try? data.write(to: keywordsFile, options: .atomic) }
+        withLock {
+            if let data = try? JSONEncoder().encode(words) { try? data.write(to: keywordsFile, options: .atomic) }
+        }
     }
 
     // MARK: Vignettes

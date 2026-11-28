@@ -3,73 +3,82 @@ import WidgetKit
 
 /// Réglages du widget (clic droit sur le widget › Modifier « Veille Korben »).
 
-enum RubriqueFiltre: String, AppEnum {
-    case toutes, business, ia, cybersecurite, linux, viePrivee, jeuxVideo, hardware, windows,
-         apple, autoHebergement, reseaux, multimedia, tutoriels, developpement, robots, retro
+// Rubriques et auteurs : listes construites à partir du flux en cache (SharedStore), pour
+// suivre le site sans recompiler (nouvel auteur, nouvelle rubrique).
 
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Rubrique"
-    static let caseDisplayRepresentations: [RubriqueFiltre: DisplayRepresentation] = [
-        .toutes: "Toutes les rubriques",
-        .business: "Business",
-        .ia: "IA",
-        .cybersecurite: "Cybersécurité",
-        .linux: "Linux & open source",
-        .viePrivee: "Vie privée",
-        .jeuxVideo: "Jeux vidéo",
-        .hardware: "Hardware & DIY",
-        .windows: "Windows",
-        .apple: "Apple & mobile",
-        .autoHebergement: "Auto-hébergement",
-        .reseaux: "Réseaux & Internet",
-        .multimedia: "Multimédia & culture",
-        .tutoriels: "Tutoriels",
-        .developpement: "Développement",
-        .robots: "Robots & drones",
-        .retro: "Rétro-informatique",
+enum VeilleChoix {
+    static let toutes = "Toutes les rubriques"
+    static let tous = "Tous les auteurs"
+
+    /// Anciennes valeurs (version 1.1 : choix figés) → libellés actuels, pour les widgets déjà réglés.
+    static let anciennesRubriques: [String: String] = [
+        "toutes": toutes, "business": "Business", "ia": "IA", "cybersecurite": "Cybersécurité",
+        "linux": "Linux & open source", "viePrivee": "Vie privée", "jeuxVideo": "Jeux vidéo",
+        "hardware": "Hardware & DIY", "windows": "Windows", "apple": "Apple & mobile",
+        "autoHebergement": "Auto-hébergement", "reseaux": "Réseaux & Internet",
+        "multimedia": "Multimédia & culture", "tutoriels": "Tutoriels", "developpement": "Développement",
+        "robots": "Robots & drones", "retro": "Rétro-informatique",
     ]
+    static let anciensAuteurs: [String: String] = ["tous": tous, "korben": "Korben", "vincent": "Vincent Lautier"]
 
-    /// Nom de la rubrique tel que le produit RSSParser.sections (nil = toutes).
-    var section: String? {
-        switch self {
-        case .toutes: nil
-        case .business: "Business"
-        case .ia: "IA"
-        case .cybersecurite: "Cybersécurité"
-        case .linux: "Linux & open source"
-        case .viePrivee: "Vie privée"
-        case .jeuxVideo: "Jeux vidéo"
-        case .hardware: "Hardware & DIY"
-        case .windows: "Windows"
-        case .apple: "Apple & mobile"
-        case .autoHebergement: "Auto-hébergement"
-        case .reseaux: "Réseaux & Internet"
-        case .multimedia: "Multimédia & culture"
-        case .tutoriels: "Tutoriels"
-        case .developpement: "Développement"
-        case .robots: "Robots & drones"
-        case .retro: "Rétro-informatique"
-        }
+    /// Rubrique choisie (nil = toutes).
+    static func section(_ value: String) -> String? {
+        let v = anciennesRubriques[value] ?? value
+        return v == toutes || v.isEmpty ? nil : v
+    }
+
+    /// Auteur choisi (nil = tous).
+    static func author(_ value: String) -> String? {
+        let v = anciensAuteurs[value] ?? value
+        return v == tous || v.isEmpty ? nil : v
     }
 }
 
-enum AuteurFiltre: String, AppEnum {
-    case tous, korben, vincent
+/// Choix « Rubrique » du widget. id = libellé de la rubrique (ou VeilleChoix.toutes).
+struct RubriqueEntity: AppEntity {
+    let id: String
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Rubrique"
+    static let defaultQuery = RubriqueQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }
+}
 
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Auteur"
-    static let caseDisplayRepresentations: [AuteurFiltre: DisplayRepresentation] = [
-        .tous: "Tous les auteurs",
-        .korben: "Korben",
-        .vincent: "Vincent Lautier",
-    ]
-
-    /// Nom de l'auteur tel que VeilleItem.authorName (nil = tous).
-    var name: String? {
-        switch self {
-        case .tous: nil
-        case .korben: "Korben"
-        case .vincent: "Vincent Lautier"
-        }
+struct RubriqueQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [RubriqueEntity] {
+        // Les anciennes valeurs (« ia », « toutes »…) redeviennent des libellés.
+        identifiers.map { RubriqueEntity(id: VeilleChoix.anciennesRubriques[$0] ?? $0) }
     }
+    func suggestedEntities() async throws -> [RubriqueEntity] {
+        // Rubriques du flux reçu + rubriques connues du site (même absentes des deux derniers jours).
+        let fromFeed = SharedStore.cachedVeille()?.articles.flatMap(\.categories) ?? []
+        let all = Set(fromFeed).union(RSSParser.sectionNames.values)
+        return ([VeilleChoix.toutes] + all.sorted { $0.localizedCompare($1) == .orderedAscending })
+            .map(RubriqueEntity.init)
+    }
+    func defaultResult() async -> RubriqueEntity? { RubriqueEntity(id: VeilleChoix.toutes) }
+}
+
+/// Choix « Auteur » du widget. id = nom de l'auteur (ou VeilleChoix.tous).
+struct AuteurEntity: AppEntity {
+    let id: String
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Auteur"
+    static let defaultQuery = AuteurQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }
+}
+
+struct AuteurQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [AuteurEntity] {
+        identifiers.map { AuteurEntity(id: VeilleChoix.anciensAuteurs[$0] ?? $0) }
+    }
+    func suggestedEntities() async throws -> [AuteurEntity] {
+        // Auteurs du flux, du plus prolifique au moins prolifique.
+        let items = SharedStore.cachedVeille()?.articles ?? []
+        var counts = Dictionary(grouping: items, by: \.authorName).mapValues(\.count)
+        for known in ["Korben", "Vincent Lautier"] where counts[known] == nil { counts[known] = 0 }
+        let names = counts.keys.filter { !$0.isEmpty }
+            .sorted { counts[$0]! != counts[$1]! ? counts[$0]! > counts[$1]! : $0 < $1 }
+        return ([VeilleChoix.tous] + names).map(AuteurEntity.init)
+    }
+    func defaultResult() async -> AuteurEntity? { AuteurEntity(id: VeilleChoix.tous) }
 }
 
 enum FrequenceFiltre: String, AppEnum {
@@ -95,11 +104,11 @@ struct VeilleConfiguration: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Filtrer la veille"
     static let description = IntentDescription("Choisissez la rubrique et l'auteur des articles affichés.")
 
-    @Parameter(title: "Rubrique", default: .toutes)
-    var rubrique: RubriqueFiltre
+    @Parameter(title: "Rubrique")
+    var rubrique: RubriqueEntity?
 
-    @Parameter(title: "Auteur", default: .tous)
-    var auteur: AuteurFiltre
+    @Parameter(title: "Auteur")
+    var auteur: AuteurEntity?
 
     @Parameter(title: "Actualisation", default: .trente)
     var frequence: FrequenceFiltre
@@ -109,14 +118,14 @@ struct VeilleConfiguration: WidgetConfigurationIntent {
     /// Applique les filtres à la liste d'articles.
     func filter(_ items: [VeilleItem]) -> [VeilleItem] {
         items.filter { item in
-            (rubrique.section.map { item.categories.contains($0) } ?? true) &&
-            (auteur.name.map { item.authorName == $0 } ?? true)
+            (VeilleChoix.section(rubrique?.id ?? "").map { item.categories.contains($0) } ?? true) &&
+            (VeilleChoix.author(auteur?.id ?? "").map { item.authorName == $0 } ?? true)
         }
     }
 
     /// Titre affiché dans l'en-tête quand un filtre est actif.
     var label: String? {
-        switch (rubrique.section, auteur.name) {
+        switch (VeilleChoix.section(rubrique?.id ?? ""), VeilleChoix.author(auteur?.id ?? "")) {
         case (nil, nil): nil
         case let (s?, nil): s
         case let (nil, a?): a

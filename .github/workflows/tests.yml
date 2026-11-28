@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Chaque lundi : vérifie que le vrai flux de korben.info se lit toujours.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests hors ligne (flux d'exemple, sécurité, mots-clés, stockage)
+        run: ./test.sh
+
+      - name: Tests réseau (vrai flux, redirections, limites de taille)
+        run: ./test.sh --reseau
+
+      - name: Construction de l'app (signature ad hoc)
+        run: SIGN=adhoc ./build.sh
