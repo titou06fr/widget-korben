@@ -6,10 +6,12 @@ import AppKit
 struct RenderPreviews {
     @MainActor static func main() async {
         let v = (try? await KorbenAPI.fetchVeille()) ?? .sample
-        let thumbs = await KorbenAPI.thumbnails(for: Array(v.articles.prefix(5)), maxPixel: 360)
-        let thumbs10 = await KorbenAPI.thumbnails(for: Array(v.articles.prefix(10)), maxPixel: 360)
+        let thumbs = await KorbenAPI.thumbnails(for: Array(v.articles.prefix(10)), maxPixel: 360)
         let saved: Set<String> = Set(v.articles.dropFirst(1).prefix(1).map(\.id))   // un marque-page pour l'aperçu
-        let entry = VeilleEntry(date: Date(), veille: v, error: false, thumbnails: thumbs.merging(thumbs10) { a, _ in a },
+        // Heure de l'aperçu choisie pour que seuls les 2 derniers articles portent la pastille NOUVEAU.
+        let third = v.articles.dropFirst(2).first?.date ?? Date().addingTimeInterval(-3 * 3600)
+        let now = third.addingTimeInterval(2 * 3600 + 60)
+        let entry = VeilleEntry(date: now, veille: v, error: false, thumbnails: thumbs,
                                 smallIndex: 1, saved: saved,
                                 read: Set(v.articles.dropFirst(2).prefix(1).map(\.id)),   // un article lu pour l'aperçu
                                 keywords: ["Linux", "IA"])

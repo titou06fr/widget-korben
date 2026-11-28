@@ -1,6 +1,6 @@
 # Widget Veille Korben
 
-![Les trois tailles du widget : petit, moyen et grand](Apercus/vitrine.png)
+![Les quatre tailles du widget : petit, moyen, grand et très grand](Apercus/vitrine.png)
 
 > **Fait par un fan de [korben.info](https://korben.info)**
 >
@@ -30,7 +30,7 @@ Le flux complet contient les articles et les brèves ; le flux `/feed` ne contie
 Le logo vient de `Resources/korben-logo.svg` ; `Tools/MakeAssets.swift` en tire
 `korben-logo.png` et l'icône `AppIcon.icns`.
 
-Quand une fenêtre passe devant, macOS estompe les widgets du bureau ; le logo garde sa forme :
+Quand une fenêtre passe devant, macOS estompe les widgets du bureau ; le logo et les vignettes gardent leur forme :
 
 <img src="Apercus/widget-large-estompe.png" alt="Widget grand format estompé" width="344">
 
