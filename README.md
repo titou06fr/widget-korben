@@ -42,9 +42,11 @@ L'app « Korben Veille » affiche la même veille avec les résumés et un bouto
 
 ## Barre des menus
 
+<img src="Apercus/barre-des-menus.png" alt="Le menu de la barre des menus, sous la tête de Korben : derniers articles, Ouvrir, Rafraîchir, ouverture de session, mises à jour et Quitter" width="548">
+
 L'app a aussi une icône dans la barre des menus (la tête de Korben, en noir et blanc) : les 8 derniers articles (★ mot-clé
-surveillé, • non lu), **Ouvrir Veille Korben**, **Rafraîchir**, **Ouvrir à l'ouverture de session**
-et **Quitter**. Quand on ferme sa fenêtre, l'app quitte le Dock mais reste dans la barre des menus :
+surveillé, • non lu), **Ouvrir Veille Korben**, **Rafraîchir**, **Ouvrir à l'ouverture de session**,
+**Vérifier les mises à jour** et **Quitter**. Quand on ferme sa fenêtre, l'app quitte le Dock mais reste dans la barre des menus :
 la veille des mots-clés continue. Avec l'ouverture de session, elle démarre directement ainsi,
 sans fenêtre, à chaque démarrage du Mac.
 
