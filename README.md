@@ -2,6 +2,13 @@
 
 ![Les trois tailles du widget : petit, moyen et grand](Apercus/vitrine.png)
 
+> **Fait par un fan de [korben.info](https://korben.info)**
+>
+> Ça fait 20 ans que je suis [korben.info](https://korben.info), le blog de Korben sur la tech,
+> la cybersécurité, l'IA, le libre et la bidouille, et j'en suis toujours complètement fan.
+> Je voulais avoir sa veille sous les yeux en permanence, alors j'en ai fait un widget pour mon Mac.
+> Si vous ne connaissez pas encore le site, allez y faire un tour : c'est une mine d'or. 👉 [korben.info](https://korben.info)
+
 Widget macOS natif (WidgetKit) qui affiche les derniers articles de Korben.info à partir de son
 flux RSS complet (`https://korben.info/feedfull`), avec l'auteur de chaque article
 (Korben ou Vincent Lautier). Le design reprend celui du site :
@@ -112,6 +119,7 @@ sont distribuées par l'App Store ou notarisées (compte développeur payant).
 
 ## Crédits
 
-Projet personnel non officiel, fait par un lecteur de Korben.info. Le logo et l'avatar
-(`Resources/korben-logo.svg` et les images qui en sont tirées) appartiennent à Korben.info.
-Les articles affichés viennent du flux RSS public du site.
+Projet personnel non officiel, fait par un lecteur de [korben.info](https://korben.info) depuis 20 ans.
+Le logo et l'avatar (`Resources/korben-logo.svg` et les images qui en sont tirées) appartiennent à
+Korben.info. Les articles affichés viennent du [flux RSS public](https://korben.info/feedfull) du site.
+Si Korben le demande, le projet sera retiré.
