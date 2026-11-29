@@ -166,6 +166,8 @@ Le script n'utilise pas de projet Xcode, seulement `swiftc` et les outils d'Appl
 
 Signature : si un certificat « Apple Development » est présent (gratuit, Xcode › Réglages ›
 Comptes › Gérer les certificats), le script l'utilise ; sinon il signe en local (ad hoc).
+La version affichée est fixée par `VERSION` en tête de `build.sh` (`VERSION=1.0 ./build.sh`
+la remplace le temps d'un essai, par exemple pour voir l'alerte de mise à jour).
 `SIGN=adhoc ./build.sh` force la signature locale, par exemple pour publier l'app : le
 certificat contient le nom et l'adresse e-mail de son propriétaire.
 Si le certificat est marqué non valide, ajoutez le certificat intermédiaire d'Apple
@@ -208,6 +210,7 @@ le vrai flux chaque lundi, pour repérer un changement de format du site.
 ## Fichiers
 
 - `Sources/Shared/KorbenAPI.swift` : lecture du flux RSS (auteur, rubriques, image), vignettes, couleurs et logo.
+- `Sources/Shared/Updates.swift` : vérification des nouvelles versions (dernière Release GitHub).
 - `Sources/Shared/SharedStore.swift` : dossier commun à l'app et au widget (À lire plus tard, articles lus, mots-clés, cache).
 - `Sources/Widget/KorbenWidget.swift` : widget (4 tailles).
 - `Sources/Widget/VeilleConfiguration.swift` : réglages du widget et actions de ses boutons (↻, ‹ ›, marque-page).
@@ -217,6 +220,7 @@ le vrai flux chaque lundi, pour repérer un changement de format du site.
 - `Tests/RunTests.swift`, `Tests/Fixtures/`, `test.sh` : tests ; `.github/workflows/tests.yml` : CI.
 - `Tools/RenderPreviews.swift` : génère les aperçus PNG dans `Apercus/`.
 - `Tools/MakeShowcase.swift` : assemble ces aperçus en `Apercus/vitrine.png`.
+- `Tools/MakeMenuBarIcon.swift` : génère `Resources/menubar-avatar.png`, l'icône de la barre des menus.
 
 ## Crédits
 
