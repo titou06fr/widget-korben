@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "${0:A:h}"
 
-VERSION="${VERSION:-1.3.1}"   # version affichée de l'app et du widget (VERSION=1.0 ./build.sh pour essayer l'alerte de mise à jour)
+VERSION="${VERSION:-1.3.2}"   # version affichée de l'app et du widget (VERSION=1.0 ./build.sh pour essayer l'alerte de mise à jour)
 APP_NAME="Korben Veille"
 APP_ID="local.korbenveille.app"
 WIDGET_ID="$APP_ID.widget"
