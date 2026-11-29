@@ -9,7 +9,7 @@ Le README décrit les fonctions et la liste des fichiers ; ce guide ne garde que
 ## Construire et tester
 
 - `./build.sh` compile sans projet Xcode (`swiftc`). `./build.sh --install` installe dans /Applications.
-- `./test.sh` (70 tests hors ligne) ; `./test.sh --reseau` (76, avec le vrai flux et GitHub).
+- `./test.sh` (74 tests hors ligne) ; `./test.sh --reseau` (82, avec le vrai flux et GitHub).
 - Xcode est sur un SSD externe (`/Volumes/APPS/Xcode-beta.app`, choisi par xcode-select). S'il est
   débranché, la compilation échoue sur les macros SwiftUI (« StateMacro not found ») : demander de le brancher.
 - CI : `.github/workflows/tests.yml` (macos-15) à chaque push sur main ; vérifier qu'elle est verte après un push

@@ -167,6 +167,19 @@ struct RunTests {
 
         SharedStore.setKeywords(["Linux", "IA"])
         check("mots-clés relus", SharedStore.keywords() == ["Linux", "IA"])
+
+        // Requête conditionnelle (If-Modified-Since).
+        let ancien = #"{"articles":[],"fetchedAt":0}"#.data(using: .utf8)!
+        check("cache d'une version précédente relu (sans Last-Modified)",
+              (try? JSONDecoder().decode(Veille.self, from: ancien)).map { $0.lastModified == nil } == true)
+        var daté = v
+        daté.lastModified = "Sun, 29 Nov 2026 08:19:23 GMT"
+        SharedStore.save(daté)
+        check("Last-Modified gardé dans le cache", SharedStore.cachedVeille()?.lastModified == daté.lastModified)
+        check("Last-Modified valide accepté", KorbenAPI.validLastModified(daté.lastModified) == daté.lastModified)
+        check("Last-Modified anormal ignoré", KorbenAPI.validLastModified("a\r\nX-Pirate: 1") == nil
+              && KorbenAPI.validLastModified(String(repeating: "a", count: 200)) == nil
+              && KorbenAPI.validLastModified("") == nil && KorbenAPI.validLastModified(nil) == nil)
     }
 
     // MARK: Vignettes estompées
@@ -247,6 +260,13 @@ struct RunTests {
             check("vrai flux : rubriques reconnues", v.articles.contains { !$0.categories.isEmpty })
             check("vrai flux : images https", v.articles.contains { $0.imageURL != nil }
                   && v.articles.allSatisfy { $0.imageURL.map(KorbenAPI.isSafeHTTPS) ?? true })
+            check("vrai flux : Last-Modified reçu", v.lastModified != nil)
+            if case .notModified = try await KorbenAPI.fetchFeed(previous: v) {
+                check("vrai flux inchangé : réponse 304", true)
+            } else {
+                // Possible si un article vient de paraître entre les deux requêtes.
+                check("vrai flux inchangé : réponse 304", false, "(flux modifié entre-temps ?)")
+            }
         } catch { check("vrai flux lisible", false, "\(error)") }
         do {
             let u = try await Updates.latest()

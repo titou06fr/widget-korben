@@ -88,6 +88,10 @@ struct KeywordTag: View {
 struct Veille: Codable {
     var articles: [VeilleItem]
     var fetchedAt: Date
+    /// En-tête Last-Modified du flux reçu, renvoyé tel quel dans If-Modified-Since au
+    /// téléchargement suivant : si rien n'a changé, le site répond 304 en quelques octets.
+    /// Facultatif : les caches écrits par les versions précédentes se relisent sans lui.
+    var lastModified: String? = nil
 
     static let sample = Veille(
         articles: [
@@ -131,7 +135,6 @@ enum KorbenAPI {
         return true
     }
 
-    /// Télécharge au plus maxBytes octets (https uniquement, code 200 exigé).
     /// User-Agent honnête, à la version de l'app (« dev » hors bundle, pour les tests).
     static let userAgent: String = {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -142,29 +145,69 @@ enum KorbenAPI {
     /// Les données arrivent par blocs (LimitedDownload) ; la requête est annulée dès que la
     /// limite est dépassée.
     static func download(_ url: URL, maxBytes: Int, accept: String, timeout: TimeInterval) async throws -> Data {
+        try await downloadWithResponse(url, maxBytes: maxBytes, accept: accept, timeout: timeout).data
+    }
+
+    /// Comme download, avec la réponse HTTP (en-têtes). ifModifiedSince : date renvoyée par
+    /// le serveur au téléchargement précédent ; une réponse 304 est alors acceptée (données vides).
+    static func downloadWithResponse(_ url: URL, maxBytes: Int, accept: String, timeout: TimeInterval,
+                                     ifModifiedSince: String? = nil) async throws -> (data: Data, response: HTTPURLResponse?) {
         guard isSafeHTTPS(url) else { throw URLError(.unsupportedURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(accept, forHTTPHeaderField: "Accept")
+        if let ifModifiedSince { req.setValue(ifModifiedSince, forHTTPHeaderField: "If-Modified-Since") }
         let task = session.dataTask(with: req)
-        let receiver = LimitedDownload(maxBytes: maxBytes)
+        let receiver = LimitedDownload(maxBytes: maxBytes, allowNotModified: ifModifiedSince != nil)
         task.delegate = receiver
-        return try await withTaskCancellationHandler {
+        let data = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 receiver.attach(continuation, task: task)
             }
         } onCancel: {
             task.cancel()
         }
+        return (data, receiver.response)
     }
 
-    static func fetchVeille() async throws -> Veille {
-        let data = try await download(feedURL, maxBytes: maxFeedBytes,
-                                      accept: "application/rss+xml, application/xml", timeout: 20)
+    /// Une date HTTP tient en une trentaine de caractères : une valeur plus longue ou
+    /// contenant un retour à la ligne est ignorée (elle ne sera pas renvoyée au serveur).
+    static func validLastModified(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value.count <= 64,
+              value.allSatisfy({ $0.isASCII && !$0.isNewline }) else { return nil }
+        return value
+    }
+
+    enum FeedResult {
+        case modified(Veille)
+        case notModified
+    }
+
+    /// Télécharge le flux. Avec previous (dernier flux reçu, avec sa date Last-Modified),
+    /// la requête est conditionnelle : si le flux n'a pas changé, le site répond 304.
+    static func fetchFeed(previous: Veille? = nil) async throws -> FeedResult {
+        let since = previous.flatMap { $0.articles.isEmpty ? nil : validLastModified($0.lastModified) }
+        let (data, response) = try await downloadWithResponse(feedURL, maxBytes: maxFeedBytes,
+                                                              accept: "application/rss+xml, application/xml",
+                                                              timeout: 20, ifModifiedSince: since)
+        if response?.statusCode == 304 { return .notModified }
         let articles = RSSParser.parse(data)
             .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         if articles.isEmpty { throw URLError(.cannotParseResponse) }
-        return Veille(articles: articles, fetchedAt: Date())
+        let lastModified = validLastModified(response?.value(forHTTPHeaderField: "Last-Modified"))
+        return .modified(Veille(articles: articles, fetchedAt: Date(), lastModified: lastModified))
+    }
+
+    /// Flux à jour : celui reçu, ou previous (daté de maintenant) si le site répond 304.
+    static func fetchVeille(previous: Veille? = nil) async throws -> Veille {
+        switch try await fetchFeed(previous: previous) {
+        case .modified(let v):
+            return v
+        case .notModified:
+            guard var v = previous else { throw URLError(.badServerResponse) }
+            v.fetchedAt = Date()
+            return v
+        }
     }
 
     /// Télécharge une image et la réduit (maxPixel = plus grand côté, en pixels).
@@ -241,6 +284,11 @@ class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
 /// résultat sont donc protégés par un verrou, et la continuation n'est reprise qu'une fois.
 final class LimitedDownload: HTTPSOnlyRedirects, URLSessionDataDelegate, @unchecked Sendable {
     private let maxBytes: Int
+    /// 304 accepté seulement si la requête était conditionnelle (If-Modified-Since).
+    private let allowNotModified: Bool
+    private var _response: HTTPURLResponse?
+    /// Réponse HTTP reçue (en-têtes, code), lisible une fois le téléchargement terminé.
+    var response: HTTPURLResponse? { lock.lock(); defer { lock.unlock() }; return _response }
     private var data = Data()
     private var failure: Error?
     private let lock = NSLock()
@@ -262,13 +310,18 @@ final class LimitedDownload: HTTPSOnlyRedirects, URLSessionDataDelegate, @unchec
         task.resume()
     }
 
-    init(maxBytes: Int) { self.maxBytes = maxBytes }
+    init(maxBytes: Int, allowNotModified: Bool = false) {
+        self.maxBytes = maxBytes
+        self.allowNotModified = allowNotModified
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse,
+              http.statusCode == 200 || (http.statusCode == 304 && allowNotModified) else {
             failure = URLError(.badServerResponse); completionHandler(.cancel); return
         }
+        lock.lock(); _response = http; lock.unlock()
         if http.expectedContentLength > Int64(maxBytes) {
             failure = URLError(.dataLengthExceedsMaximum); completionHandler(.cancel); return
         }

@@ -52,13 +52,15 @@ enum SharedStore {
     }
 
     /// Flux en cache s'il a moins de maxAge secondes, sinon téléchargé (et mis en cache).
+    /// Le téléchargement est conditionnel : si le flux n'a pas changé (304), le cache est
+    /// simplement redaté, sans retélécharger ni relire le flux.
     /// En cas d'échec réseau, le dernier flux connu est renvoyé, quel que soit son âge,
     /// sauf si force est demandé : l'erreur Offline est alors levée (avec ce flux).
     static func veille(maxAge: TimeInterval, force: Bool = false) async throws -> Veille {
         let cached = cachedVeille()
         if !force, let cached, Date().timeIntervalSince(cached.fetchedAt) < maxAge { return cached }
         do {
-            let v = try await KorbenAPI.fetchVeille()
+            let v = try await KorbenAPI.fetchVeille(previous: cached)
             save(v)
             return v
         } catch {

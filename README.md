@@ -191,6 +191,7 @@ Le flux et les images viennent d'Internet ; l'app et le widget s'en méfient :
 macOS limite le nombre de rechargements quotidiens de chaque widget. Avec l'actualisation
 « toutes les 15 minutes », il peut en sauter quelques-uns, surtout avec plusieurs widgets posés.
 Pour ménager ce budget, le flux n'est téléchargé qu'une fois pour tous les widgets (cache partagé),
+en requête conditionnelle (`If-Modified-Since`) : s'il n'a pas changé, le site répond 304 en quelques octets,
 les flèches et marque-pages ne retéléchargent rien, et l'app ne recharge les widgets en arrière-plan
 que si le flux a changé.
 
