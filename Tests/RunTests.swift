@@ -271,6 +271,24 @@ struct RunTests {
         do {
             let u = try await Updates.latest()
             check("dernière Release GitHub : \(u.version)", !u.version.isEmpty && u.page.host == "github.com")
-        } catch { check("dernière Release GitHub lisible", false, "\(error)") }
+        } catch {
+            // Sans compte, l'API GitHub limite les requêtes par adresse IP (60 par heure). Les
+            // machines de la CI partagent leurs adresses : la limite y est souvent atteinte (403/429).
+            // Ce refus ne dit rien de l'app : avertissement, pas échec. Tout autre problème échoue.
+            if let status = await githubAPIStatus(), status == 403 || status == 429 {
+                print("  ⚠︎ dernière Release GitHub non vérifiée : l'API GitHub refuse (code \(status), limite de requêtes)")
+            } else {
+                check("dernière Release GitHub lisible", false, "\(error)")
+            }
+        }
+    }
+
+    /// Code HTTP renvoyé par l'API GitHub (requête simple, sans passer par l'app), ou nil.
+    static func githubAPIStatus() async -> Int? {
+        var req = URLRequest(url: Updates.latestReleaseAPI, timeoutInterval: 15)
+        req.setValue(KorbenAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (_, response) = try? await URLSession(configuration: .ephemeral).data(for: req) else { return nil }
+        return (response as? HTTPURLResponse)?.statusCode
     }
 }
