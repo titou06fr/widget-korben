@@ -1,5 +1,11 @@
 # Widget Veille Korben
 
+> [!IMPORTANT]
+> **Projet personnel, non officiel.** Ce widget n'est pas un outil de korben.info : il est fait
+> par un lecteur, sur son temps libre, et Korben n'en assure ni le développement ni le support.
+> Pour un bug, une question ou une idée, ouvrez une
+> [issue sur GitHub](https://github.com/titou06fr/widget-korben/issues), et ne contactez pas Korben à ce sujet.
+
 ![Les quatre tailles du widget : petit, moyen, grand et très grand](Apercus/vitrine.png)
 
 > **Fait par un fan de [korben.info](https://korben.info)**
