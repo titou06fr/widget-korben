@@ -14,6 +14,8 @@ enum Updates {
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     /// Page de secours si la réponse ne donne pas d'adresse valable.
     static let releasesPage = URL(string: "https://github.com/\(repository)/releases/latest")!
+    /// Support du projet (non officiel) : les issues GitHub, jamais korben.info.
+    static let issuesPage = URL(string: "https://github.com/\(repository)/issues")!
 
     /// Version installée (« 1.2.1 »), nil hors bundle.
     static var installedVersion: String? {

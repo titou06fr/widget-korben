@@ -321,6 +321,15 @@ struct KorbenVeilleApp: App {
         .windowResizability(.contentSize)
         // Les liens reçus du widget ne doivent pas ouvrir de nouvelle fenêtre.
         .handlesExternalEvents(matching: [])
+        .commands {
+            // Panneau « À propos » standard, avec la mention « non officiel ».
+            CommandGroup(replacing: .appInfo) {
+                Button("À propos de Korben Veille") { Unofficial.showAboutPanel() }
+            }
+            CommandGroup(replacing: .help) {
+                Button("Signaler un problème (GitHub)…") { NSWorkspace.shared.open(Updates.issuesPage) }
+            }
+        }
 
         MenuBarExtra {
             MenuBarContent(model: model)
@@ -328,6 +337,38 @@ struct KorbenVeilleApp: App {
             Image(nsImage: MenuBarIcon.image)
                 .accessibilityLabel("Veille Korben")
         }
+    }
+}
+
+/// Mention « projet personnel, non officiel » (demandée par Korben) : personne ne doit
+/// le contacter pour le support de l'app. Affichée dans la fenêtre, le menu de la barre
+/// des menus et le panneau « À propos » ; le support passe par les issues GitHub.
+enum Unofficial {
+    static let notice = "Projet personnel non officiel, fait par un lecteur de korben.info. "
+        + "Korben n'en assure ni le développement ni le support."
+    /// Auteur et contact, affichés dans le panneau « À propos » (choix de l'auteur).
+    static let author = "Fait par Thierry, lecteur et fan de korben.info depuis plus de 20 ans."
+    static let contact = "titounice@gmail.com"
+
+    static func showAboutPanel() {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: style,
+        ]
+        let credits = NSMutableAttributedString(string: author + "\nContact : ", attributes: attrs)
+        var mail = attrs
+        mail[.link] = URL(string: "mailto:\(contact)")
+        credits.append(NSAttributedString(string: contact, attributes: mail))
+        credits.append(NSAttributedString(string: "\n\n" + notice + "\nUn bug, une question ? ", attributes: attrs))
+        var link = attrs
+        link[.link] = Updates.issuesPage
+        credits.append(NSAttributedString(string: "Ouvrez une issue sur GitHub", attributes: link))
+        credits.append(NSAttributedString(string: ".", attributes: attrs))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 }
 
@@ -381,6 +422,9 @@ struct MenuBarContent: View {
         Toggle("Ouvrir à l'ouverture de session", isOn: Binding(
             get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
         Toggle("Vérifier les mises à jour", isOn: $model.checkUpdates)
+        Divider()
+        Button("À propos (projet non officiel)…") { Unofficial.showAboutPanel() }
+        Button("Signaler un problème (GitHub)…") { NSWorkspace.shared.open(Updates.issuesPage) }
         Divider()
         Button("Quitter Korben Veille") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -469,6 +513,16 @@ struct ContentView: View {
 
                 Text("Pour ajouter le widget : clic droit sur le bureau › Modifier les widgets, puis cherchez « Korben ».")
                     .font(.footnote).foregroundStyle(KorbenStyle.meta).padding(.top, 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Unofficial.notice)
+                    HStack(spacing: 4) {
+                        Text("Un bug, une question ?")
+                        Link("Ouvrez une issue sur GitHub", destination: Updates.issuesPage)
+                            .tint(KorbenStyle.orange)
+                    }
+                }
+                .font(.footnote).foregroundStyle(KorbenStyle.meta)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(20)
         }

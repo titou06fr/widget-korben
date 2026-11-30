@@ -2,15 +2,15 @@
 
 > [!IMPORTANT]
 > **Projet personnel, non officiel.** Ce widget n'est pas un outil de korben.info : il est fait
-> par un lecteur, sur son temps libre, et Korben n'en assure ni le développement ni le support.
+> par Thierry, un lecteur, sur son temps libre, et Korben n'en assure ni le développement ni le support.
 > Pour un bug, une question ou une idée, ouvrez une
 > [issue sur GitHub](https://github.com/titou06fr/widget-korben/issues), et ne contactez pas Korben à ce sujet.
 
 ![Les quatre tailles du widget : petit, moyen, grand et très grand](Apercus/vitrine.png)
 
-> **Fait par un fan de [korben.info](https://korben.info)**
+> **Fait par Thierry, lecteur et fan de [korben.info](https://korben.info) depuis plus de 20 ans**
 >
-> Ça fait 20 ans que je suis [korben.info](https://korben.info), le blog de Korben sur la tech,
+> Ça fait plus de 20 ans que je suis [korben.info](https://korben.info), le blog de Korben sur la tech,
 > la cybersécurité, l'IA, le libre et la bidouille, et j'en suis toujours complètement fan.
 > Je voulais avoir sa veille sous les yeux en permanence, alors j'en ai fait un widget pour mon Mac.
 > Si vous ne connaissez pas encore le site, allez y faire un tour : c'est une mine d'or. 👉 [korben.info](https://korben.info)
@@ -143,7 +143,7 @@ sans réglages, supprimez le widget du bureau puis ajoutez-le à nouveau.
 
 Pour un Mac Apple Silicon (M1 et suivants) sous macOS 14 ou plus récent :
 
-1. Téléchargez `Korben-Veille-1.3.2.zip` dans les
+1. Téléchargez `Korben-Veille-1.3.3.zip` dans les
    [Releases](https://github.com/titou06fr/widget-korben/releases/latest) et ouvrez-le.
 2. Glissez **Korben Veille** dans le dossier **Applications**.
 3. Ouvrez l'app. macOS refuse la première fois, parce qu'elle n'est pas notarisée par Apple.
@@ -231,7 +231,7 @@ le vrai flux chaque lundi, pour repérer un changement de format du site.
 
 ## Crédits
 
-Projet personnel non officiel, fait par un lecteur de [korben.info](https://korben.info) depuis 20 ans.
+Projet personnel non officiel, fait par Thierry, lecteur et fan de [korben.info](https://korben.info) depuis plus de 20 ans.
 Le logo et l'avatar (`Resources/korben-logo.svg` et les images qui en sont tirées) appartiennent à
 Korben.info. Les articles affichés viennent du [flux RSS public](https://korben.info/feedfull) du site.
 Si Korben le demande, le projet sera retiré.
