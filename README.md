@@ -5,6 +5,7 @@
 > par Thierry, un lecteur, sur son temps libre, et Korben n'en assure ni le développement ni le support.
 > Pour un bug, une question ou une idée, ouvrez une
 > [issue sur GitHub](https://github.com/titou06fr/widget-korben/issues), et ne contactez pas Korben à ce sujet.
+> Pour une faille de sécurité, pas d'issue publique : suivez la [politique de sécurité](SECURITY.md).
 
 ![Les quatre tailles du widget : petit, moyen, grand et très grand](Apercus/vitrine.png)
 
@@ -193,6 +194,9 @@ Le flux et les images viennent d'Internet ; l'app et le widget s'en méfient :
   40 mégapixels ignorées : une réponse anormale ne peut pas saturer la mémoire du widget ;
 - le XML est lu sans entités externes (pas de XXE), les entités HTML décodées en une seule passe ;
 - session réseau sans cookies ni cache disque ; l'app et le widget restent dans leur bac à sable.
+
+Une faille ou un contournement de ces protections se signale en privé, comme l'explique
+[SECURITY.md](SECURITY.md), et non dans une issue publique.
 
 macOS limite le nombre de rechargements quotidiens de chaque widget. Avec l'actualisation
 « toutes les 15 minutes », il peut en sauter quelques-uns, surtout avec plusieurs widgets posés.
