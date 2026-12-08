@@ -5,10 +5,18 @@ name: CodeQL
 # automatique de CodeQL ne le trouve pas. On compile donc nous-mêmes avec swiftc,
 # pendant que CodeQL observe la compilation.
 
+# Seulement quand le code analysé change : l'analyse Swift occupe une machine macOS
+# environ 15 minutes, inutile pour un push qui ne touche que le README.
 on:
   push:
     branches: [main]
+    paths:
+      - "Sources/**"
+      - ".github/workflows/**"
   pull_request:
+    paths:
+      - "Sources/**"
+      - ".github/workflows/**"
   schedule:
     # Chaque mercredi : de nouvelles règles CodeQL peuvent trouver des failles dans du code inchangé.
     - cron: "0 6 * * 3"
